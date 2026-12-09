@@ -6,7 +6,7 @@
 | --- | --- |
 | Repository | GINNOV/xbook, remote `origin` |
 | Integration | Issue branches → `verification-1` → one release PR to `main` |
-| GitHub Projects V2 board | Unconfigured. Confirm the board owner and number with the team. |
+| GitHub Projects V2 board | [xb👀k, GINNOV project 14](https://github.com/users/GINNOV/projects/14), linked from the repository Projects page. |
 | Automatic intake owners | Empty. Automatic intake is disabled. A direct `issue N` instruction starts one issue. |
 | Status options | Backlog, Ready, In progress, In review, Done |
 | Tracking fields | Priority, Size, Estimate, Start date, Target date |
