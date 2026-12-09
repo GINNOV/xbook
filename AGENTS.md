@@ -16,11 +16,16 @@
 - `npm run worktree:setup` / `bash scripts/setup-worktree.sh`: Bootstrap a git worktree (env copy, npm ci, Prisma). Prefer isolated worktrees for multi-step agent work; see `developer.md`.
 - `npm run package:desktop`: Signed macOS desktop package + updater manifests (see below).
 
-## Git Worktree Location Rule
-- All worktrees for XBook must be located inside `/Volumes/AIWork/code/worktrees/Xbook/<worktree-name>`.
-- Do not create worktrees in `/Volumes/AIWork/code/` or alongside the repository checkout.
-- Example: `git worktree add -b <branch> /Volumes/AIWork/code/worktrees/Xbook/<branch> main`.
+## Issue-to-release workflow
 
+- XBook uses `GINNOV/xbook`, default branch `main` and shared QA branch `verification-1`. See [the project settings and issue workflow](docs/issue-workflow.md) for board configuration, intake owners, label hygiene, QA, release and recovery. Automatic Ready-lane intake starts disabled.
+- Use [XBook PM Manager](.agents/skills/xbook-pm-manager/SKILL.md) for `setup-repo`, triage and `issue N`. Use one issue chat and worktree per issue. Use [XBook Merger](.agents/skills/xbook-merger/SKILL.md) for post-commit `qa approved`, shared verification and `ship-it`. Keep the original issue open unless the user asks to close it.
+- Follow [the QA handoff](.github/QA_HANDOFF.md) for pinned web and desktop builds, review evidence and issue comments. For release, record the candidate before squash, verify the delivered build and use `node script/release-cleanup.mjs` as described in the workflow.
+
+## Git Worktree Location Rule
+
+- Keep worktrees under the code directory in `worktrees/Xbook/<worktree-name>`. On the team Mac the root is `/Volumes/AIWork/code/worktrees/Xbook`. A Windows primary clone at `C:\code\xbook` uses `C:\code\worktrees\Xbook`.
+- From the primary clone run `node script/setup-agent-worktrees.mjs` once for the permanent roles. Use an isolated `issue-N` checkout for issue work.
 
 ## Desktop releases (agent trigger)
 
