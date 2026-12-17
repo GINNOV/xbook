@@ -84,3 +84,40 @@ The test builds the local CLI and runs its Ego Lite script against a synthetic 1
 - **Healthy player** — All five seeks succeed and five images remain, ending at 3274 seconds in the final third.
 
 Record `git rev-parse HEAD` for the fixture. On the fixture-only commit, `git diff --exit-code fb38057 HEAD -- src Cargo.toml Cargo.lock note` confirms the CLI matches the baseline. When recovery lands, keep the `baseline` trace in `tests/workflow.test.mjs` for comparison. Change the failure case to assert the recovery sequence and retained images at 408, 681, 894 and 3274 seconds while 502 remains unavailable. Keep the healthy control.
+
+### Inspect the research budget (issue #83)
+
+Use stable Rust and Cargo in `proto1/`. The fixture shares the build revision
+printed by Git. It uses synthetic calls, a simulated clock and an in-memory JSON
+round trip. It needs no credentials, browser or model.
+
+```sh
+git rev-parse HEAD
+cargo test --locked inspect_quick_ledger -- --nocapture --test-threads=1
+```
+
+1. Quick holds one review call, 10,000 tokens and one image. After the first
+   transcript part consumes 40,000 tokens, a 10,002-token optional batch is
+   declined in full. Only 10,000 are available.
+2. The remaining mandatory part needs 10,001 tokens. The restored ledger says
+   incomplete, retains the first call and refuses a same-budget restart.
+3. The fixture explicitly selects Deep. Replaying the first part is refused.
+   The remaining part and review finish with three total calls, 60,001 tokens
+   and one image. Missing usage keeps the estimate and missing prices stay unknown.
+
+The profile limits below belong to the ledger API. The existing launcher still
+uses its original flags. Storage and model dispatch are separate integrations.
+
+| Allowance | Quick | Deep | Comprehensive |
+| --- | ---: | ---: | ---: |
+| Comments / pages / depth | 10 / 3 / 1 | 30 / 8 / 2 | 30 / 8 / 2 |
+| Candidates / vision images / kept per topic | 8 / 4 / 1 | 40 / 20 / 2 | 100 / 40 / 4 |
+| Retries after first / recovery seconds / extra edits | 1 / 60 / 1 | 2 / 180 / 2 | 3 / 360 / 3 |
+| Calls / combined tokens / active minutes | 16 / 60,000 / 8 | 64 / 240,000 / 25 | 128 / 480,000 / 50 |
+| Annotations and freshness checks | No | Yes | Yes |
+
+All profiles require every available transcript part and successful review.
+Supply the complete part count and a bounded review request when creating the
+ledger. Submit required and optional batches separately. Use the same work ID
+for retries. Advance the monotonic clock through waits and pause before idle.
+A restored ledger starts paused. Reconcile pending attempts before retrying.
