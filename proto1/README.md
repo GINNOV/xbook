@@ -69,6 +69,29 @@ cargo test --locked inspect_v1 -- --nocapture --test-threads=1
 This fixture exercises the in-memory contract. The launcher still uses its
 existing run folders and does not write record files.
 
+### Inspect checkpoint recovery (issue #85)
+
+Use stable Rust and Cargo in `proto1/`. The fixture and CLI share the revision
+printed by the first command. The test creates a private temporary directory,
+runs a stub on two synthetic pages and removes the directory on exit.
+
+```sh
+git rev-parse HEAD
+cargo test --locked inspect_checkpoint -- --nocapture --test-threads=1
+```
+
+1. On reopening, look for five hits across branches `a` and `b`. Usage remains
+   10 input tokens, 5 output tokens and 50 ms.
+2. After `Changed a on disk`, expect misses for `a`, `a-summary` and `a-review`.
+   Both `b` units still hit. The test checks this twice, including after a
+   restart, then rebuilds the three missing units and checks all five again.
+3. Look for the v2 warning and `unchanged bytes`. The test must pass.
+
+Run `cargo test --locked checkpoint` for interruption, refresh, attribution,
+partial work, path confinement and dependency changes. The storage module
+assumes one writer per private run directory. The launcher still creates
+fresh run folders. This fixture requires no browser, provider or vault.
+
 ### Replay the second seek (issue #81)
 
 Use Rust stable and Node 24 or newer. In a fresh checkout install the locked npm dependencies at the repository root with `npm ci --ignore-scripts`. From `proto1/` run the two cases separately, or use the full workflow command above.

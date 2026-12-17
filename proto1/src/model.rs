@@ -495,6 +495,10 @@ pub mod v1 {
     pub struct ContentHash(String);
 
     impl ContentHash {
+        pub fn as_str(&self) -> &str {
+            &self.0
+        }
+
         pub fn of(bytes: &[u8]) -> Self {
             Self(format!("{:x}", Sha256::digest(bytes)))
         }

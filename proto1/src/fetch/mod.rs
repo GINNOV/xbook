@@ -5,8 +5,8 @@ pub mod x;
 pub mod youtube;
 
 use crate::model::CandidateUrl;
+use crate::model::v1::ContentHash;
 use regex::Regex;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -105,10 +105,7 @@ pub fn dedup_candidates(candidates: Vec<CandidateUrl>) -> Vec<CandidateUrl> {
 
 pub fn sha256_file(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    let digest = hasher.finalize();
-    Some(digest.iter().map(|b| format!("{:02x}", b)).collect())
+    Some(ContentHash::of(&bytes).as_str().to_owned())
 }
 
 /// Check if `candidate_path` has identical SHA-256 content to any other image already in `assets_dir`.
