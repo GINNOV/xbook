@@ -11,7 +11,7 @@ mod tui;
 use anyhow::Result;
 use model::{AiBackend, BudgetConfig, RunState};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -51,58 +51,36 @@ fn main() -> Result<()> {
     }
 }
 
-fn run_cli_mode(args: &[String], runs_root: &PathBuf) -> Result<()> {
+fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
     let mut backend = ai::detect_default_backend();
     let mut budget = BudgetConfig::default();
     let mut extra_urls: Vec<String> = Vec::new();
     let mut extra_notes: Vec<String> = Vec::new();
     let mut input: Option<String> = None;
 
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| anyhow::anyhow!("Missing value for {arg}"))
+        };
+        match arg.as_str() {
             "--backend" | "-b" => {
-                if let Some(val) = args.get(i + 1) {
-                    backend = AiBackend::from_str_loose(val).unwrap_or(backend);
-                    i += 1;
-                }
+                backend = AiBackend::from_str_loose(value()?)
+                    .ok_or_else(|| anyhow::anyhow!("Choose codex, claude or gemini"))?
             }
-            "--max-links" => {
-                if let Some(val) = args.get(i + 1).and_then(|s| s.parse().ok()) {
-                    budget.max_links = val;
-                    i += 1;
-                }
+            "--max-links" => budget.max_links = value()?.parse::<usize>()?.min(5),
+            "--max-comments" => budget.max_comments = value()?.parse::<usize>()?.min(30),
+            "--max-frames" => budget.max_frames = value()?.parse::<usize>()?.min(6),
+            "--extra-url" => extra_urls.push(value()?.clone()),
+            "--note" => extra_notes.push(value()?.clone()),
+            "--help" | "-h" => {
+                print_usage();
+                return Ok(());
             }
-            "--max-comments" => {
-                if let Some(val) = args.get(i + 1).and_then(|s| s.parse().ok()) {
-                    budget.max_comments = val;
-                    i += 1;
-                }
-            }
-            "--max-frames" => {
-                if let Some(val) = args.get(i + 1).and_then(|s| s.parse().ok()) {
-                    budget.max_frames = val;
-                    i += 1;
-                }
-            }
-            "--extra-url" => {
-                if let Some(val) = args.get(i + 1) {
-                    extra_urls.push(val.clone());
-                    i += 1;
-                }
-            }
-            "--note" => {
-                if let Some(val) = args.get(i + 1) {
-                    extra_notes.push(val.clone());
-                    i += 1;
-                }
-            }
-            val if !val.starts_with('-') && input.is_none() => {
-                input = Some(val.to_string());
-            }
-            _ => {}
+            s if !s.starts_with('-') && input.is_none() => input = Some(s.to_string()),
+            _ => anyhow::bail!("Unexpected argument {arg}. Pass one bookmark or use --help."),
         }
-        i += 1;
     }
 
     let Some(target) = input else {
@@ -115,12 +93,12 @@ fn run_cli_mode(args: &[String], runs_root: &PathBuf) -> Result<()> {
     state.extra_notes = extra_notes;
 
     println!(
-        "proto1 run | link_id={} | kind={} | backend={}",
+        "XBook · {} · {} · Ego Lite + {}",
         state.link_id,
         state.kind.as_str(),
         state.backend.as_str()
     );
-    println!("output dir | {}\n", state.run_dir.display());
+    println!("Run folder · {}\n", state.run_dir.display());
 
     pipeline::run_all_stages(&mut state, &mut |s| {
         println!("  -> {}", s.last_message);
@@ -128,7 +106,10 @@ fn run_cli_mode(args: &[String], runs_root: &PathBuf) -> Result<()> {
 
     println!("\nDone!");
     println!("  Obsidian note: {}", state.artifact_path("note").display());
-    println!("  Debug trace:   {}", state.artifact_path("debug").display());
+    println!(
+        "  Debug trace:   {}",
+        state.artifact_path("debug").display()
+    );
     Ok(())
 }
 
@@ -139,24 +120,25 @@ fn resolve_runs_root() -> PathBuf {
     } else if cwd.join("proto1").join("Cargo.toml").exists() {
         cwd.join("proto1").join("runs")
     } else {
-        cwd.join("runs")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runs")
     }
 }
 
 fn print_usage() {
     println!(
-        r#"proto1 — Bookmark (YouTube / X / Image) to Grounded Obsidian Note Prototype
+        r#"XBook · Bookmark to Obsidian with Ego Lite
 
 USAGE:
-  cargo run                                     Launch interactive step-by-step TUI
+  ./proto1/note                                Paste a bookmark interactively
+  ./proto1/note [OPTIONS] <URL_OR_PATH>        Create a note from the repository root
   cargo run -- <URL_OR_IMAGE_PATH>              Launch TUI preloaded with bookmark
   cargo run -- run [OPTIONS] <URL_OR_PATH>      Run all 6 stages non-interactively
 
-OPTIONS (for `run`):
+OPTIONS:
   --backend <claude|codex|gemini>   Local AI CLI backend (default: auto-detected)
-  --max-links <N>                   Max depth-1 links to pursue (default: 3)
-  --max-comments <N>                Max top comments/replies to capture (default: 30)
-  --max-frames <N>                  Max YouTube keyframes to extract (default: 4)
+  --max-links <N>                   Follow 0–5 links, one level deep (default 3)
+  --max-comments <N>                Read 0–30 comments (default 30)
+  --max-frames <N>                  Select 0–6 video frames (default 4)
   --extra-url <URL>                 Optional extra X thread/reply URL (repeatable)
   --note <TEXT>                     Optional attached text context (repeatable)"#
     );

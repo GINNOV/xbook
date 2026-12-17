@@ -107,12 +107,12 @@ impl StageId {
 
     pub fn label(&self) -> &'static str {
         match self {
-            StageId::Ingest => "Ingest Primary Source",
-            StageId::OcrAndVision => "Image OCR & Visual Leads",
-            StageId::PlanLinks => "Bounded Link Pursuit Plan",
-            StageId::FetchLinks => "Fetch Approved Links (Depth 1)",
-            StageId::Visuals => "Extract & Annotate Real Visuals",
-            StageId::Synthesize => "Synthesize Obsidian Note & Audit",
+            StageId::Ingest => "Read bookmark",
+            StageId::OcrAndVision => "Read images",
+            StageId::PlanLinks => "Choose links",
+            StageId::FetchLinks => "Read linked pages",
+            StageId::Visuals => "Select visuals",
+            StageId::Synthesize => "Write and check note",
         }
     }
 }
@@ -226,8 +226,9 @@ pub struct DebugEntry {
     pub body: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RunState {
+    pub browser: crate::fetch::ego::Browser,
     pub input: String,
     pub link_id: String,
     pub kind: LinkKind,
@@ -252,7 +253,14 @@ impl RunState {
     pub fn new(input: &str, runs_root: &Path, backend: AiBackend, budget: BudgetConfig) -> Self {
         let trimmed = input.trim().to_string();
         let (kind, link_id) = classify_input(&trimmed);
-        let run_dir = runs_root.join(&link_id);
+        let mut run_dir = runs_root.join(&link_id);
+        // Keep previous captures intact, even if a later attempt gets a login wall.
+        for n in 2.. {
+            if !run_dir.exists() {
+                break;
+            }
+            run_dir = runs_root.join(format!("{link_id}-{n}"));
+        }
         let assets_dir = run_dir.join("assets");
         let stages = StageId::ALL
             .iter()
@@ -260,6 +268,7 @@ impl RunState {
             .collect();
 
         Self {
+            browser: Default::default(),
             input: trimmed,
             link_id,
             kind,
@@ -277,7 +286,7 @@ impl RunState {
             link_plan: LinkPlan::default(),
             visuals: Vec::new(),
             debug_entries: Vec::new(),
-            last_message: "Ready. Press [r] to run all stages or [1]-[6] to step.".to_string(),
+            last_message: "Press Enter to create the note.".to_string(),
         }
     }
 
@@ -377,58 +386,46 @@ pub fn classify_input(input: &str) -> (LinkKind, String) {
         return (LinkKind::X, format!("x_{}", id));
     }
 
-    // Direct local image file or image URL
-    if is_image_input(trimmed) {
-        let hash = short_hash(trimmed);
-        return (LinkKind::Image, format!("img_{}", hash));
-    }
-
-    // Fallback: treat non-YT/non-X URLs as image if they end with image ext, else still image/unknown
-    let hash = short_hash(trimmed);
-    (LinkKind::Image, format!("img_{}", hash))
+    (LinkKind::Image, format!("img_{}", short_hash(trimmed)))
 }
 
 pub fn extract_youtube_id(input: &str) -> Option<String> {
-    let lower = input.to_ascii_lowercase();
-    if !(lower.contains("youtube.com") || lower.contains("youtu.be")) {
-        return None;
-    }
-
-    let patterns = [
-        r"(?:v=|/v/|/embed/|/shorts/|/live/|youtu\.be/)([A-Za-z0-9_-]{11})",
-    ];
-    for pat in patterns {
-        if let Ok(re) = Regex::new(pat) {
-            if let Some(cap) = re.captures(input) {
-                if let Some(m) = cap.get(1) {
-                    return Some(m.as_str().to_string());
-                }
-            }
-        }
-    }
-    None
+    let url = url::Url::parse(input).ok()?;
+    let mut parts = url.path_segments()?;
+    let first = parts.next()?;
+    let id = match url.host_str()? {
+        "youtu.be" | "www.youtu.be" => first.to_string(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => match first {
+            "watch" => url.query_pairs().find(|(k, _)| k == "v")?.1.into_owned(),
+            "shorts" | "live" | "embed" | "v" => parts.next()?.to_string(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+    .then_some(id)
 }
 
 pub fn extract_x_status_id(input: &str) -> Option<String> {
-    let lower = input.to_ascii_lowercase();
-    if !(lower.contains("x.com/")
-        || lower.contains("twitter.com/")
-        || lower.contains("fxtwitter.com/")
-        || lower.contains("vxtwitter.com/"))
-    {
-        return None;
+    let url = url::Url::parse(input).ok()?;
+    match url.host_str()? {
+        "x.com" | "www.x.com" | "mobile.x.com" | "twitter.com" | "www.twitter.com"
+        | "mobile.twitter.com" | "fxtwitter.com" | "vxtwitter.com" => {}
+        _ => return None,
     }
-
-    let re = Regex::new(r"/status(?:es)?/(\d+)").ok()?;
-    re.captures(input)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string())
+    let re = Regex::new(r"^/(?:[A-Za-z0-9_]+|i/web)/status(?:es)?/([0-9]+)(?:/|$)").ok()?;
+    Some(re.captures(url.path())?[1].to_string())
 }
 
 pub fn is_image_input(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
     let path_part = lower.split('?').next().unwrap_or(&lower);
-    let image_exts = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".heic"];
+    let image_exts = [
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".heic",
+    ];
     if image_exts.iter().any(|ext| path_part.ends_with(ext)) {
         return true;
     }
@@ -442,7 +439,11 @@ pub fn short_hash(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     let digest = hasher.finalize();
-    digest.iter().take(4).map(|b| format!("{:02x}", b)).collect()
+    digest
+        .iter()
+        .take(4)
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 pub fn format_timestamp(seconds: u64) -> String {
@@ -453,5 +454,45 @@ pub fn format_timestamp(seconds: u64) -> String {
         format!("{:02}:{:02}:{:02}", h, m, s)
     } else {
         format!("{:02}:{:02}", m, s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_supported_youtube_variants_only() {
+        for url in [
+            "https://youtu.be/abcd1234_-0?t=4",
+            "https://www.youtube.com/shorts/abcd1234_-0",
+            "https://m.youtube.com/watch?v=abcd1234_-0&list=2",
+        ] {
+            assert_eq!(extract_youtube_id(url).as_deref(), Some("abcd1234_-0"));
+        }
+        assert_eq!(
+            extract_youtube_id("https://fakeyoutube.com/watch?v=abcd1234_-0"),
+            None
+        );
+        assert_eq!(
+            extract_youtube_id("https://youtube.com/watch?v=abcd1234_-0123"),
+            None
+        );
+    }
+
+    #[test]
+    fn recognizes_status_ids_only_in_x_paths() {
+        assert_eq!(
+            extract_x_status_id("https://x.com/creator/status/123/photo/1").as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            extract_x_status_id("https://example.org/?url=https://x.com/user/status/123"),
+            None
+        );
+        assert_eq!(
+            extract_x_status_id("https://notx.com/user/status/123"),
+            None
+        );
     }
 }

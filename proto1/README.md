@@ -1,64 +1,49 @@
-# proto1 — Bookmark-to-Obsidian Grounded Research Prototype
+# XBook · Bookmark to Obsidian
 
-> **PROTOTYPE — throwaway code answering one question.**
+Paste one X post, YouTube video, image URL or local image. XBook gathers the evidence, selects relevant visuals, and writes a Markdown note with citations.
 
-## Question This Prototype Answers
+## Start here
 
-**Can an AI-assisted pipeline take a single bookmark (YouTube video, X post/thread, or image), collect bounded multi-source evidence into inspectable `<link_id>_*.md` temp files, select & annotate real visuals (never invented/generated images), and synthesize a strictly grounded, human-readable Obsidian note—with full decision traceability in `<link_id>_debug.md`—at high enough quality to be genuinely useful?**
+From the repository root, run `./proto1/note`. Paste a link, press Enter to load it, then press Enter again to create your note. Press Enter once more to read it. Use `d` for the capture log or `o` for the folder in Finder.
 
-## One Command to Run
+To skip the prompts, pass the bookmark directly.
 
-From `/Volumes/AIWork/xbook/proto1`:
-
-```bash
-# Interactive terminal app (step-by-step or full run, live state view)
-cargo run
-
-# Direct non-interactive end-to-end run (fast iteration & debugging)
-cargo run -- run "https://www.youtube.com/watch?v=..."
-
-# With a specific local AI CLI backend (claude | codex | gemini)
-cargo run -- run --backend claude "https://x.com/..."
-
-# With extra X thread/reply URLs (useful when X gates public replies without API)
-cargo run -- run "https://x.com/user/status/111" --extra-url "https://x.com/user/status/222"
-
-# Direct local image or image URL
-cargo run -- run "/path/to/screenshot.png"
+```sh
+./proto1/note "https://www.youtube.com/watch?v=RGOj5yH7evk"
+./proto1/note --max-links 0 --note "Focus on the installation steps" "/path/to/screenshot.png"
+./proto1/note --help
 ```
 
-## Architecture (Portable Core + Thin Throwaway TUI)
+The launcher uses Cargo and the existing Rust prototype. You can also run `cargo run -- run "<bookmark>"` from this directory. The interactive view lets you change the AI backend with `b`, add context with `x` or run individual stages with `1` through `6`.
 
-- `src/model.rs` — Pure state model, pipeline stages, artifact manifest, budgets, and debug trace structs (zero terminal code).
-- `src/pipeline.rs` — Stage-by-stage orchestration (`ingest -> ocr/media -> plan links -> fetch links -> extract/annotate visuals -> synthesize & audit`).
-- `src/fetch/` — Real extractors:
-  - `youtube.rs` — `yt-dlp` (metadata, description, transcript with timestamps, top 30 comments) + `ffmpeg` (keyframe extraction).
-  - `x.rs` — Navigates the X URL in **Ego Lite (`ego-browser`)** using your logged-in session to capture the full author thread (teaser + subsequent self-replies) and top community comments for free, with automatic fallback to public FxTwitter / VxTwitter / Syndication if Ego Lite is unavailable.
-  - `image.rs` — Image download/copy + `tesseract` OCR + image metadata.
-  - `links.rs` — Strictly bounded (depth 1, max 3 links) GitHub README + web article + real diagram image fetcher.
-- `src/ai.rs` — Local AI CLI adapter (`claude`, `codex`, `gemini`) supporting both pure text and multimodal image inspection.
-- `src/annotate.rs` — Pure Rust editorial image markup (callout boxes, arrows, numbered badges, captions) drawn onto real extracted frames or source images.
-- `src/tui.rs` — Thin throwaway interactive terminal UI exposing every stage, temp file, and debug trace.
+## What you need
 
-## Output Layout
+- Rust stable with Cargo, plus Ego Lite with `ego-browser` available. Check `ego-browser skill` if the browser cannot start.
+- An authenticated AI CLI. XBook looks for Codex, Claude, then Gemini. Use `--backend codex` to choose one explicitly. Captured text and selected images are shared with that backend for analysis. Its provider may process them remotely.
+- Tesseract for local OCR. On macOS, `brew install tesseract` installs the English language data. Vision can still inspect an image when OCR fails.
 
-Every run writes an Obsidian-ready folder at `proto1/runs/<link_id>/`:
+## How capture works
 
-- `<link_id>_metadata.md`
-- `<link_id>_description.md` (YouTube)
-- `<link_id>_transcript.md` (YouTube)
-- `<link_id>_comments.md` (YouTube top 30 / X replies)
-- `<link_id>_thread.md` (X)
-- `<link_id>_ocr.md` (Images & X attached images)
-- `<link_id>_plan.md` (Anti-rabbit-hole link pursuit & pruning decisions)
-- `<link_id>_linked_resources.md` (Depth-1 fetched content from approved links)
-- `<link_id>_visuals.md` (Selected real images/frames + visual verification & markup specs)
-- `<link_id>_note.md` (Final human-readable Obsidian note with `![[assets/...]]` embeds)
-- `<link_id>_debug.md` (Succinct trace of every step, prompt decision, skip reason, and grounding check)
-- `assets/` (Downloaded images, extracted video frames, and `*_annotated.png` markups)
+All remote navigation and retrieval run in a single background Ego Lite task space for the bookmark, including approved links, media and video frames. XBook uses the browser's existing access. There is no separate API, downloader or mirror fallback. If sign-in or consent blocks capture, complete the step in Ego Lite and start a fresh run.
 
-## Prerequisites (Already Installed on This Machine)
+| Input | Evidence |
+| --- | --- |
+| YouTube | Metadata, expanded creator description, timestamped transcript when available, and up to 30 top-level comments in the default display order. Up to four candidate timestamps are selected for real frames. A source thumbnail can identify the video when no frame is suitable. |
+| X | The requested status, visible thread context, author follow-ups, replies and attached media. The extractor stops at a recommendation boundary, access gate or scroll limit. Use `--extra-url` to include another known X post. |
+| Image | Original asset, attached text from `--note`, OCR, visible details and optional callouts on a copy. Local files require no browser unless a related link is selected. |
 
-- `rustc` / `cargo`
-- `yt-dlp`, `ffmpeg`, `tesseract`
-- At least one authenticated local AI CLI: `claude`, `codex`, or `gemini`
+The planner can select up to three links from the collected candidates. It never follows links found on those pages. Use `--max-links 0` to stay on the original source. Public pages may expose only part of a conversation or omit captions. Access restrictions, skipped links, visual decisions and review results are recorded in the run folder.
+
+## Read the result
+
+Copy the **whole run folder** under `proto1/runs/` into your Obsidian vault. Open the file ending in `_note.md`. Keep `assets/` beside it so embeds work. A repeated capture gets a new numbered folder and leaves previous results intact.
+
+- `<link_id>_note.md` contains a summary, short sections, inline sources and links to the evidence.
+- `<link_id>_debug.md` records what ran, what was skipped and why. The detailed link choices and visual manifest live in `_plan.md` and `_visuals.md`.
+- Separate files hold metadata, descriptions, transcripts, comments, threads, OCR and extracted linked pages where applicable. Long sources may be shortened for the model. The captured files remain available to inspect.
+
+XBook checks the note's URLs and embeds against the run and asks the selected model to review claims against the evidence. A failed review gets one revision. If it still fails, the evidence and debug log remain available without a final note. The model review can miss errors. Use the citations to verify important claims.
+
+## Verify locally
+
+From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.

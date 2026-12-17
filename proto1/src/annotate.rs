@@ -38,10 +38,10 @@ pub fn annotate_image(
 
         let x = ((ann.x.clamp(0.0, 0.95)) * img_w as f32) as i32;
         let y = ((ann.y.clamp(0.0, 0.95)) * img_h as f32) as i32;
-        let w = ((ann.w.clamp(0.04, 1.0)) * img_w as f32)
-            .min((img_w as i32 - x).max(16) as f32) as u32;
-        let h = ((ann.h.clamp(0.04, 1.0)) * img_h as f32)
-            .min((img_h as i32 - y).max(16) as f32) as u32;
+        let w =
+            ((ann.w.clamp(0.04, 1.0)) * img_w as f32).min((img_w as i32 - x).max(16) as f32) as u32;
+        let h =
+            ((ann.h.clamp(0.04, 1.0)) * img_h as f32).min((img_h as i32 - y).max(16) as f32) as u32;
 
         // Draw crisp 4px highlight border with 1px dark outer shadow for readability on light backgrounds
         if x > 0 && y > 0 && w + 2 < img_w && h + 2 < img_h {
@@ -140,10 +140,10 @@ fn load_system_font() -> Option<FontArc> {
         "/Library/Fonts/Arial Bold.ttf",
     ];
     for path in candidates {
-        if let Ok(bytes) = fs::read(path) {
-            if let Ok(font) = FontArc::try_from_vec(bytes) {
-                return Some(font);
-            }
+        if let Ok(bytes) = fs::read(path)
+            && let Ok(font) = FontArc::try_from_vec(bytes)
+        {
+            return Some(font);
         }
     }
     None
