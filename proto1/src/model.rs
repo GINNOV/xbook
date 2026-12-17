@@ -393,13 +393,23 @@ fn classify_input(input: &str) -> (LinkKind, String) {
 }
 
 pub fn extract_youtube_id(input: &str) -> Option<String> {
+    if !crate::fetch::ego::public_url(input) {
+        return None;
+    }
     let url = url::Url::parse(input).ok()?;
     let mut parts = url.path_segments()?;
     let first = parts.next()?;
     let id = match url.host_str()? {
         "youtu.be" | "www.youtu.be" => first.to_string(),
         "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => match first {
-            "watch" => url.query_pairs().find(|(k, _)| k == "v")?.1.into_owned(),
+            "watch" => {
+                let mut ids = url.query_pairs().filter(|(k, _)| k == "v");
+                let id = ids.next()?.1.into_owned();
+                if ids.next().is_some() {
+                    return None;
+                }
+                id
+            }
             "shorts" | "live" | "embed" | "v" => parts.next()?.to_string(),
             _ => return None,
         },
@@ -416,6 +426,9 @@ fn valid_youtube_id(id: &str) -> bool {
 }
 
 pub fn extract_x_status_id(input: &str) -> Option<String> {
+    if !crate::fetch::ego::public_url(input) {
+        return None;
+    }
     let url = url::Url::parse(input).ok()?;
     match url.host_str()? {
         "x.com" | "www.x.com" | "mobile.x.com" | "twitter.com" | "www.twitter.com"
@@ -1188,6 +1201,22 @@ mod tests {
         for hash in ["a".repeat(8), "g".repeat(64), "a".repeat(65)] {
             assert!(serde_json::from_value::<ContentHash>(json!(hash)).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_unsafe_aliases_before_canonicalization() {
+        assert_eq!(
+            extract_x_status_id("ftp://twitter.com/user/status/123"),
+            None
+        );
+        assert_eq!(
+            extract_youtube_id("https://user@youtu.be/abcd1234_-0"),
+            None
+        );
+        assert_eq!(
+            extract_youtube_id("https://youtube.com/watch?v=abcd1234_-0&v=12345678901"),
+            None
+        );
     }
 
     #[test]

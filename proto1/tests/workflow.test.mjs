@@ -270,7 +270,7 @@ test("images retain OCR and context, with browser retrieval only for URLs", (t) 
   assert.equal(remote.status, 0, remote.stderr);
   assert.match(
     f.read("rounds"),
-    /browser fetch https:\/\/images.example.org\/sample.png/,
+    /browser response https:\/\/images.example.org\/sample.png/,
   );
 });
 

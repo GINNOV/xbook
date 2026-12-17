@@ -11,7 +11,11 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use url::{Host, Url};
 
-const SCRIPT: &str = include_str!("ego.mjs");
+const SCRIPT: &str = concat!(
+    include_str!("destination.mjs"),
+    "\n",
+    include_str!("ego.mjs")
+);
 
 /// Every browser round, including media retrieval, reuses the initial page.
 /// Never attach to a user tab or silently change retrieval providers.
@@ -68,18 +72,30 @@ pub fn public_url(raw: &str) -> bool {
     let Some(Host::Domain(domain)) = url.host() else {
         return false;
     };
-    let domain = domain.trim_end_matches('.');
+
     domain.contains('.')
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
         && ![
             ".localhost",
             ".local",
             ".internal",
             ".lan",
-            ".home.arpa",
+            ".home",
+            ".arpa",
+            ".onion",
+            ".invalid",
+            ".test",
             ".ts.net",
         ]
         .iter()
-        .any(|suffix| domain.ends_with(suffix))
+        .any(|suffix| domain.ends_with(suffix) || domain == &suffix[1..])
 }
 
 impl Browser {
@@ -193,6 +209,11 @@ mod tests {
             "http://[::1]",
             "https://localhost",
             "https://server.local",
+            "https://ts.net",
+            "https://foo.internal.",
+            "http://0177.1",
+            "https://site..org",
+            "https://node.home.arpa",
             "https://internal.example.com:8080",
             "https://user:pass@example.org",
             "file:///etc/hosts",

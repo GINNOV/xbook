@@ -1,7 +1,99 @@
 // Embedded by ego.rs. Only JSON inputs cross the Rust / Ego Lite boundary.
 const fs = await import("node:fs/promises");
 const { action, url, name, dir, id } = request;
-let task, page;
+let task, page, navigation;
+
+// V1 has a strict {error, stopped} failure envelope. Keep a stable reason in
+// error and use stopped for the controller's stop-vs-gap decision.
+class Failure extends Error {
+  constructor(reason, detail = "") {
+    super(
+      detail && reason !== "frame_unavailable"
+        ? reason + ": " + detail
+        : detail || reason,
+    );
+    this.reason = reason;
+    this.stopped = ![
+      "unsupported",
+      "unavailable",
+      "wrong_source",
+      "no_primary",
+      "frame_unavailable",
+      "invalid_media",
+    ].includes(reason);
+  }
+}
+
+async function assertOwned() {
+  if (
+    task.ownership !== "agent" ||
+    !(await task.tabs()).some(
+      (tab) => tab.label === "p1" && tab.openedBy === "agent",
+    )
+  )
+    throw new Failure("ownership_lost");
+}
+
+async function inspectPage(final = false) {
+  // A script or meta refresh may try to replace a loaded document while
+  // extraction is in progress. Never release a second navigation.
+  if (navigation.frame) {
+    for (const { method, params } of await step("events")) {
+      if (method !== "Fetch.requestPaused") continue;
+      await step("cdp", "Fetch.failRequest", {
+        requestId: params.requestId,
+        errorReason: "BlockedByClient",
+      });
+      if (params.frameId === navigation.frame)
+        throw new Failure("unverified_navigation");
+    }
+  }
+  if (new URL(await page.url()).href.split("#")[0] !== navigation.href)
+    throw new Failure("unverified_navigation");
+  const reason = await page.evaluate(
+    ({ href, video, final }) => {
+      const current = new URL(location.href);
+      current.hash = "";
+      if (current.href !== href) return "unverified_navigation";
+      if (
+        document.querySelector(
+          'input[type=password], form[action*="login" i], form[action*="consent" i], iframe[src*="captcha" i], [aria-modal=true], dialog[open], ytd-player-error-message-renderer',
+        ) ||
+        /^(access denied|just a moment|sign in|log in|consent|verify (you|your)|before you continue|authentication required|captcha)/i.test(
+          document.title.trim(),
+        ) ||
+        /^(sign in|log in|please sign in|verify you|accept cookies|consent required|before you continue|access denied)/i.test(
+          document.querySelector("h1, [role=heading]")?.innerText.trim(),
+        )
+      )
+        return "access_required";
+      if (
+        /^(page not found|404|forbidden|video unavailable|something went wrong)/i.test(
+          document.title.trim(),
+        )
+      )
+        return "unavailable";
+      if (video) {
+        const roots = document.querySelectorAll("ytd-watch-flexy");
+        if (
+          (final && roots.length !== 1) ||
+          roots.length > 1 ||
+          (roots.length &&
+            (roots[0].getAttribute("video-id") !== video ||
+              roots[0].closest("[hidden], [aria-hidden=true]")))
+        )
+          return "wrong_source";
+      }
+      return null;
+    },
+    {
+      href: navigation.href,
+      final,
+      video: ["youtube", "frame"].includes(action.type) ? action.id : null,
+    },
+  );
+  if (reason) throw new Failure(reason);
+}
 let sequence = 0;
 let command = 0;
 let paused = false;
@@ -53,6 +145,10 @@ async function checkpoint() {
 // Each browser call is indivisible. Split cooperative waits into short slices.
 async function step(method, ...args) {
   await checkpoint();
+  if (navigation && (method === "evaluate" || method === "waitForFunction")) {
+    await inspectPage();
+    await checkpoint();
+  }
   return page[method](...args);
 }
 
@@ -76,17 +172,19 @@ async function youtube() {
   const ready = await until(
     (id) =>
       document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") ===
-        id && document.querySelector("h1.ytd-watch-metadata")?.innerText.trim(),
+        id &&
+      document
+        .querySelector("ytd-watch-flexy h1.ytd-watch-metadata")
+        ?.innerText.trim(),
     action.id,
     12000,
   );
-  if (!ready)
-    throw Error(
-      "Video unavailable. Check the link or sign in to YouTube in Ego Lite.",
-    );
+  if (!ready) throw new Failure("no_primary", "Missing watch page or title");
   await step("snapshot", { scope: "full_page" });
   await step("evaluate", () =>
-    document.querySelector("#description-inline-expander #expand")?.click(),
+    document
+      .querySelector("ytd-watch-flexy #description-inline-expander #expand")
+      ?.click(),
   );
   const video = await step("evaluate", () => {
     const meta = (key) =>
@@ -100,7 +198,7 @@ async function youtube() {
       /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/,
     );
     const desc = document.querySelector(
-      "#description-inline-expander #attributed-description-text, #description-inline-expander yt-attributed-string, #description-inline-expander #description-text",
+      "ytd-watch-flexy #description-inline-expander #attributed-description-text, ytd-watch-flexy #description-inline-expander yt-attributed-string, ytd-watch-flexy #description-inline-expander #description-text",
     );
     let description = desc?.innerText.trim() || "";
     for (const a of desc?.querySelectorAll("a[href]") || []) {
@@ -118,9 +216,13 @@ async function youtube() {
       }
     }
     return {
-      title: document.querySelector("h1.ytd-watch-metadata").innerText.trim(),
+      title: document
+        .querySelector("ytd-watch-flexy h1.ytd-watch-metadata")
+        .innerText.trim(),
       channel:
-        document.querySelector("#owner #channel-name")?.innerText.trim() || "",
+        document
+          .querySelector("ytd-watch-flexy #owner #channel-name")
+          ?.innerText.trim() || "",
       date: meta("uploadDate"),
       likes: count("Like"),
       views: count("Watch"),
@@ -138,7 +240,7 @@ async function youtube() {
   const opened = await step("evaluate", () => {
     const button = [
       ...document.querySelectorAll(
-        "ytd-video-description-transcript-section-renderer button, button[aria-label='Show transcript']",
+        "ytd-watch-flexy ytd-video-description-transcript-section-renderer button, ytd-watch-flexy button[aria-label='Show transcript']",
       ),
     ].find((b) => b.getClientRects().length);
     button?.click();
@@ -148,13 +250,13 @@ async function youtube() {
     await until(
       () =>
         !!document.querySelector(
-          "transcript-segment-view-model, ytd-transcript-segment-renderer",
+          "ytd-watch-flexy transcript-segment-view-model, ytd-watch-flexy ytd-transcript-segment-renderer",
         ),
     );
   video.transcript = await step("evaluate", () =>
     [
       ...document.querySelectorAll(
-        "transcript-segment-view-model, ytd-transcript-segment-renderer",
+        "ytd-watch-flexy transcript-segment-view-model, ytd-watch-flexy ytd-transcript-segment-renderer",
       ),
     ]
       .map((row) => [
@@ -163,10 +265,26 @@ async function youtube() {
           ?.textContent.trim(),
         row.querySelector(".segment-text, span[role=text]")?.textContent.trim(),
       ])
-      .filter(([time, text]) => time && text)
+      .filter(
+        ([time, text]) =>
+          /^(?:\d+:)?\d{1,2}:[0-5]\d$/.test(time) &&
+          /[\p{L}\p{N}]/u.test(text || ""),
+      )
       .map(([time, text]) => "[" + time + "] " + text),
   );
 
+  if (
+    !video.transcript.length &&
+    (
+      video.description
+        .replace(/https?:\/\/\S+/g, "")
+        .match(/[\p{L}\p{N}]/gu) || []
+    ).length < 12
+  )
+    throw new Failure(
+      "no_primary",
+      "No readable transcript or creator description",
+    );
   video.comments = [];
   if (!action.limit) return video;
   // Only top-level threads in YouTube's default Top comments order. No replies or recommendations.
@@ -175,11 +293,12 @@ async function youtube() {
       "evaluate",
       (limit) => {
         const rows = document.querySelectorAll(
-          "ytd-comments ytd-comment-thread-renderer",
+          "ytd-watch-flexy ytd-comments ytd-comment-thread-renderer",
         );
         if (rows.length < limit)
           (
-            rows[rows.length - 1] || document.querySelector("ytd-comments")
+            rows[rows.length - 1] ||
+            document.querySelector("ytd-watch-flexy ytd-comments")
           )?.scrollIntoView({ block: "start", behavior: "instant" });
         return rows.length;
       },
@@ -189,8 +308,9 @@ async function youtube() {
     if (
       !(await until(
         (n) =>
-          document.querySelectorAll("ytd-comments ytd-comment-thread-renderer")
-            .length > n,
+          document.querySelectorAll(
+            "ytd-watch-flexy ytd-comments ytd-comment-thread-renderer",
+          ).length > n,
         before,
         3500,
       )) &&
@@ -201,7 +321,11 @@ async function youtube() {
   video.comments = await step(
     "evaluate",
     (limit) =>
-      [...document.querySelectorAll("ytd-comments ytd-comment-thread-renderer")]
+      [
+        ...document.querySelectorAll(
+          "ytd-watch-flexy ytd-comments ytd-comment-thread-renderer",
+        ),
+      ]
         .slice(0, limit)
         .map((row) => {
           const body = row.querySelector("[id=content-text]");
@@ -245,7 +369,7 @@ async function frame() {
   // A pre-roll can share the content's video element. Wait for the requested
   // recording and verify duration before and after the seek.
   await step("evaluate", () => {
-    const v = document.querySelector("video");
+    const v = document.querySelector("ytd-watch-flexy video");
     if (v && v.paused && document.querySelector(".ad-showing")) {
       v.muted = true;
       v.play().catch(() => {});
@@ -253,7 +377,7 @@ async function frame() {
   });
   const valid = await until(
     ({ id, seconds, duration }) => {
-      const v = document.querySelector("video");
+      const v = document.querySelector("ytd-watch-flexy video");
       return (
         document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") ===
           id &&
@@ -268,11 +392,14 @@ async function frame() {
     45000,
   );
   if (!valid)
-    throw Error("No seekable video frame available (ad, gated or live video).");
+    throw new Failure(
+      "frame_unavailable",
+      "No seekable video frame available (ad, gated or live video).",
+    );
   await step(
     "evaluate",
     (seconds) => {
-      const v = document.querySelector("video");
+      const v = document.querySelector("ytd-watch-flexy video");
       v.pause();
       v.currentTime = seconds;
     },
@@ -280,7 +407,7 @@ async function frame() {
   );
   if (
     !(await until((seconds) => {
-      const v = document.querySelector("video");
+      const v = document.querySelector("ytd-watch-flexy video");
       return (
         !v.seeking &&
         v.readyState >= 2 &&
@@ -288,12 +415,22 @@ async function frame() {
       );
     }, action.seconds))
   )
-    throw Error("Video seek timed out");
+    throw new Failure("frame_unavailable", "Video seek timed out");
   const data = await step(
     "evaluate",
-    ({ seconds, duration }) => {
-      const v = document.querySelector("video");
+    ({ id, seconds, duration }) => {
+      const v = document.querySelector("ytd-watch-flexy video");
       if (
+        document.querySelectorAll("ytd-watch-flexy video").length !== 1 ||
+        document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") !==
+          id ||
+        !v ||
+        v.seeking ||
+        v.readyState < 2 ||
+        !v.videoWidth ||
+        !v.videoHeight ||
+        !Number.isFinite(v.duration) ||
+        v.duration <= seconds ||
         (duration && Math.abs(v.duration - duration) >= 3) ||
         document.querySelector(".ad-showing, .ad-interrupting") ||
         Math.abs(v.currentTime - seconds) >= 0.5
@@ -307,7 +444,11 @@ async function frame() {
     },
     action,
   );
-  if (!data) throw Error("No verified frame at requested timestamp");
+  if (!data)
+    throw new Failure(
+      "frame_unavailable",
+      "No verified frame at requested timestamp",
+    );
   await checkpoint();
   await fs.writeFile(action.path, Buffer.from(data, "base64"));
   return true;
@@ -322,29 +463,38 @@ async function xPost() {
     action.id,
     10000,
   );
-  if (!found)
-    throw Error(
-      "Requested X post unavailable. Check the URL and your X sign-in in Ego Lite.",
-    );
+  if (!found) throw new Failure("no_primary", "Missing requested X status");
   const tweets = new Map();
   let boundary = "scroll limit reached";
   for (let pass = 0; pass < 12; pass++) {
     await step("snapshot");
     const batch = await step("evaluate", () => {
-      const main = document.querySelector("main") || document;
+      const main = document.querySelector("main");
+      if (!main || document.querySelectorAll("main").length !== 1)
+        return { rows: [] };
+      const first = main.querySelector("article");
       const end = [
         ...main.querySelectorAll("h2, [role=heading], button, a, span"),
       ].find(
         (el) =>
           !el.closest("article") &&
-          /^(discover more|more posts|see all the replies|scopri di più|mostra tutte le risposte)$/i.test(
-            el.innerText?.trim(),
-          ),
+          ((el.matches("h2, [role=heading]") &&
+            first &&
+            first.compareDocumentPosition(el) &
+              Node.DOCUMENT_POSITION_FOLLOWING) ||
+            /^(discover more|more posts|recommended( for you)?|for you|you might like|who to follow|see all the replies|scopri di più|mostra tutte le risposte)$/i.test(
+              el.innerText?.trim(),
+            )),
       );
       const rows = [];
       for (const art of main.querySelectorAll("article")) {
         if (
-          art.parentElement.closest("article") ||
+          art.parentElement.closest(
+            "article, aside, nav, [hidden], [data-testid=placementTracking]",
+          ) ||
+          art.closest(
+            "[hidden], [aria-hidden=true], [data-testid=sidebarColumn]",
+          ) ||
           art.querySelector('[data-testid="placementTracking"]')
         )
           continue;
@@ -353,27 +503,29 @@ async function xPost() {
           end.compareDocumentPosition(art) & Node.DOCUMENT_POSITION_FOLLOWING
         )
           break;
-        art.querySelector('[data-testid="tweet-text-show-more-link"]')?.click();
+
         const own = (sel) =>
           [...art.querySelectorAll(sel)].filter(
-            (n) => n.closest("article") === art,
+            (n) =>
+              n.closest("article") === art &&
+              !n.closest("[hidden], [aria-hidden=true]"),
           );
         const links = own("a[href]");
         const statuses = links.filter(
           (a) =>
-            a.hostname === location.hostname &&
+            a.origin === location.origin &&
             /^\/\w+\/status\/\d+$/.test(a.pathname) &&
             !a.closest(
               '[data-testid="tweetText"], div[lang].whitespace-pre-wrap',
             ),
         );
-        const status =
-          statuses.find(
-            (a) =>
-              a.querySelector("time") ||
-              a.getAttribute("aria-current") === "page",
-          ) || statuses.find((a) => a.innerText.trim());
-        if (!status) continue;
+        const identifiers = statuses.filter(
+          (a) =>
+            a.querySelector("time") ||
+            a.getAttribute("aria-current") === "page",
+        );
+        if (identifiers.length !== 1) continue;
+        const [status] = identifiers;
         const [, handle, , id] = status.pathname.split("/");
         const author = links.find(
           (a) =>
@@ -384,9 +536,7 @@ async function xPost() {
         const body = own(
           '[data-testid="tweetText"], div[lang].whitespace-pre-wrap',
         )[0];
-        const article = art.querySelector(
-          '[data-testid="twitterArticleReadView"]',
-        );
+        const article = own('[data-testid="twitterArticleReadView"]')[0];
         const external = [];
         for (const a of links) {
           if (!/^https?:/.test(a.protocol)) continue;
@@ -437,9 +587,25 @@ async function xPost() {
             .filter((t) => t && !/^(Image|Immagine)$/i.test(t)),
         });
       }
-      return { rows, end: end?.innerText.trim() };
+      return { rows, end: end ? "conversation boundary" : null };
     });
-    for (const row of batch.rows) tweets.set(row.id, row);
+    if (!pass && batch.rows.filter((row) => row.id === action.id).length !== 1)
+      throw new Failure(
+        "wrong_source",
+        "Requested post missing before recommendation boundary",
+      );
+    for (const row of batch.rows) {
+      if (
+        !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(
+          row.text + (row.article_body || ""),
+        )
+      ) {
+        if (row.id === action.id)
+          throw new Failure("no_primary", "No readable root post");
+        continue;
+      }
+      tweets.set(row.id, row);
+    }
     if (batch.end) {
       boundary = batch.end;
       break;
@@ -488,31 +654,76 @@ async function xPost() {
       break;
     }
   }
-  if (!tweets.has(action.id))
-    throw Error("X did not display the bookmarked post.");
-  return { tweets: [...tweets.values()], boundary };
+  if (!tweets.has(action.id)) throw new Failure("wrong_source");
+  return {
+    tweets: action.single ? [tweets.get(action.id)] : [...tweets.values()],
+    boundary,
+  };
 }
 
 async function resource() {
-  return step(
+  const result = await step(
     "evaluate",
     (limit) => {
+      const github = /^(www\.)?github\.com$/.test(location.hostname);
       if (
-        document.querySelector('input[type="password"]') ||
-        /^(Access denied|Just a moment|Sign in|Log in|Page not found|404)/i.test(
-          document.title,
+        github &&
+        !/^\/[^/]+\/[^/]+(?:\/blob\/.+\/readme(?:\.[^/]+)?)?\/?$/i.test(
+          location.pathname,
         )
-      ) {
-        throw Error("Page unavailable, restricted or requires sign-in");
+      )
+        return null;
+      const excluded =
+        "nav, header, footer, aside, form, button, script, style, noscript, template, [hidden], [aria-hidden=true], [role=navigation], [role=menu], [role=banner], [role=contentinfo], [role=feed], [inert]";
+      const visible = (el) => {
+        if (el.closest(excluded)) return false;
+        for (let n = el; n; n = n.parentElement) {
+          const style = document.defaultView.getComputedStyle(n);
+          if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            style.opacity === "0"
+          )
+            return false;
+        }
+        return true;
+      };
+      const roots = (selector) =>
+        [...document.querySelectorAll(selector)].filter(visible);
+      let candidates = roots(
+        github
+          ? "#readme article, [data-testid=readme] article, article.markdown-body"
+          : "article",
+      );
+      if (!github && !candidates.length)
+        candidates = roots("main, [role=main]").filter((el) =>
+          el.querySelector("p, pre, blockquote"),
+        );
+      if (!github && !candidates.length) candidates = roots("body > pre");
+      if (candidates.length !== 1) return null;
+      const article = candidates[0];
+      const walker = document.createTreeWalker(
+        article,
+        document.defaultView.NodeFilter.SHOW_TEXT,
+      );
+      const parts = [];
+      let prose = "";
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const el = node.parentElement;
+        const text = node.textContent.trim();
+        if (!text || !visible(el)) continue;
+        parts.push(text);
+        if (
+          !el.closest("a, h1, h2, h3, h4, h5, h6, [role=heading], [role=link]")
+        )
+          prose += text;
       }
-      const article =
-        document.querySelector("#readme article, article.markdown-body") ||
-        document.querySelector("main article, article") ||
-        document.querySelector("main, [role=main], pre") ||
-        document.body;
+      if ((prose.match(/[\p{L}\p{N}]/gu) || []).length < 12) return null;
+      const text = parts.join("\n");
       const images = [...article.querySelectorAll("img")]
         .filter(
           (i) =>
+            visible(i) &&
             i.naturalWidth >= 300 &&
             i.naturalHeight >= 150 &&
             /^https?:/.test(i.currentSrc),
@@ -525,8 +736,6 @@ async function resource() {
             i.closest("figure")?.querySelector("figcaption")?.innerText ||
             "",
         }));
-      const text = article.innerText.trim();
-      if (!text && !images.length) throw Error("No readable content");
       return {
         title: document.title,
         url: location.href,
@@ -537,75 +746,49 @@ async function resource() {
     },
     action.chars,
   );
+  if (!result)
+    throw new Failure(
+      "no_primary",
+      "No unambiguous readable article or README",
+    );
+  return result;
 }
 
 async function image() {
   const valid = await step(
     "evaluate",
     () =>
-      document.contentType.startsWith("image/") &&
-      document.images[0]?.naturalWidth > 0 &&
-      document.images[0]?.naturalHeight > 0,
+      /^image\/(png|jpeg|gif|webp|bmp|tiff)$/i.test(document.contentType) &&
+      document.images.length === 1 &&
+      document.images[0].naturalWidth > 0 &&
+      document.images[0].naturalHeight > 0,
   );
-  if (!valid) throw Error("Expected an image in Ego Lite");
-  // Use the browser's own origin and cookies, including after a CDN redirect.
-  const path = action.path + ".part";
-  try {
-    const response = await step("fetch", await step("url"), {
-      saveAs: path,
-      timeout: 15000,
-    });
-    const bytes = (await fs.stat(path)).size;
-    if (!response.ok || !bytes || bytes > 20000000)
-      throw Error("Image unavailable or over 20 MB");
-    await checkpoint();
-    await fs.rename(path, action.path);
-    return bytes;
-  } finally {
-    await fs.rm(path, { force: true });
-  }
+  if (!valid) throw new Failure("invalid_media");
+  const { body, base64Encoded } = await step("cdp", "Network.getResponseBody", {
+    requestId: navigation.networkId,
+  });
+  const data = base64Encoded && Buffer.from(body, "base64");
+  if (!data?.length || data.length > 20000000)
+    throw new Failure("invalid_media");
+  await checkpoint();
+  await fs.writeFile(action.path, data, { flag: "wx", mode: 0o600 });
+  return data.length;
 }
 
 async function capture() {
-  if (action.type !== "frame" || (await step("url")) !== url) {
-    await step("goto", url, { timeout: 30000 });
-  }
+  const adapter = { x: xPost, youtube, frame, image, resource };
+  if (!Object.hasOwn(adapter, action.type)) throw new Failure("unsupported");
+  navigation = await navigate();
   if (action.type === "youtube" || action.type === "frame") {
     await step("evaluate", () => {
-      const video = document.querySelector("video");
+      const video = document.querySelector("ytd-watch-flexy video");
       if (video) {
         video.muted = true;
         if (!document.querySelector(".ad-showing")) video.pause();
       }
     });
   }
-  const current = new URL(await step("url"));
-  if (
-    /^\/(i\/flow\/login|login|signin)(\/|$)/.test(current.pathname) ||
-    ["accounts.google.com", "consent.youtube.com"].includes(current.hostname)
-  ) {
-    await checkpoint();
-    await task.handOff();
-    return {
-      error:
-        "Sign-in or consent required in Ego Lite. Complete it there, then start a new capture.",
-      stopped: true,
-    };
-  }
-  switch (action.type) {
-    case "x":
-      return xPost();
-    case "youtube":
-      return youtube();
-    case "frame":
-      return frame();
-    case "image":
-      return image();
-    case "resource":
-      return resource();
-    default:
-      throw Error("Unknown capture type");
-  }
+  return adapter[action.type]();
 }
 
 try {
@@ -615,25 +798,43 @@ try {
   const openSpace = request.create ? createTaskSpace : useTaskSpace;
   task = await openSpace(name);
   await checkpoint();
+  await assertOwned();
   page = task.page("p1");
   const result = await capture();
-  if (result?.error) {
-    await emit("failed", result);
-  } else {
-    await checkpoint();
-    await emit("saved", { value: result });
-    await checkpoint();
-    await emit("completed");
-  }
+  await checkpoint();
+  await assertOwned();
+  await inspectPage(true);
+  await checkpoint();
+  await emit("saved", { value: result });
+  await checkpoint();
+  await emit("completed");
 } catch (error) {
   if (error === cancelled) {
     await emit("cancelled", { command });
   } else {
-    const message = String(error.message).slice(0, 360);
-    await emit("failed", {
-      error: message,
-      stopped:
-        !page || /control|ownership|closed|EGO_TASK_SPACE/i.test(message),
-    });
+    let failure =
+      error instanceof Failure
+        ? error
+        : new Failure(
+            !page ||
+              /ownership|user.control|closed|EGO_TASK_SPACE/i.test(
+                error.message,
+              )
+              ? "ownership_lost"
+              : "unverified_capture",
+          );
+    if (failure.reason === "access_required") {
+      try {
+        await assertOwned();
+        await task.handOff();
+        failure = new Failure(
+          "access_required",
+          "Sign-in or consent required in Ego Lite",
+        );
+      } catch {
+        failure = new Failure("ownership_lost");
+      }
+    }
+    await emit("failed", { error: failure.message, stopped: failure.stopped });
   }
 }

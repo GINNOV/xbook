@@ -37,7 +37,7 @@ async function createTaskSpace() {
   const page = {
     goto() {},
     url: () => request.url,
-    evaluate: () => ({ title: "synthetic" }),
+    evaluate: (fn, arg) => arg?.href ? null : { title: "synthetic" },
     async waitForFunction(fn, arg, { timeout }) {
       if (timeout > 500) throw Error("Oversized wait");
       await fs.appendFile(dir + "/actions", "wait\n");
@@ -45,12 +45,29 @@ async function createTaskSpace() {
       throw Error("timeout");
     }
   };
-  return { page: () => page };
+  return {
+    ownership: "agent",
+    tabs: () => [{label:"p1", openedBy:"agent"}],
+    page: () => page
+  };
 }
 "#;
 
+// Control probes use a local transport (including loopback for the opt-in
+// probe). Adapter tests exercise the production transport against mock CDP.
+fn control_probe(script: String) -> String {
+    script.replace(
+        include_str!("../../destination.mjs"),
+        r#"async function navigate() {
+          await step("goto", url);
+          return {href: new URL(url).href};
+        }"#,
+    )
+}
+
 fn stub(exchange: &Exchange, kind: &str) -> Result<Child> {
-    let script = exchange.script("probe", true, "https://example.org", json!({"type":kind}));
+    let script =
+        control_probe(exchange.script("probe", true, "https://example.org", json!({"type":kind})));
     start(
         Command::new("node").args(["--input-type=module", "-"]),
         &format!("{STUB}\n{script}"),
@@ -227,7 +244,7 @@ fn ego_loopback() -> Result<()> {
     let mut exchange = fixture.attempt()?;
     let name = format!("XBook probe {}", exchange.id.attempt);
     let script = exchange.script(&name, true, &url, json!({"type":"youtube","id":"absent"}));
-    let child = launch(&script)?;
+    let child = launch(&control_probe(script))?;
     interrupt(&mut exchange, child)?;
     server.join().unwrap()?;
     finish_space(&name)
