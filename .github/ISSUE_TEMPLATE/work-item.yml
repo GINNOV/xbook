@@ -13,6 +13,30 @@ body:
     attributes:
       label: Acceptance criteria
       description: What should someone be able to verify when this is complete?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected outcome and scope
+      description: Who should benefit and what should change? Mention any exclusions.
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: How to test
+      description: Include setup, numbered steps, expected results and an edge case.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: 'Use "Shipper-Depends-On: none" for independent work or list issue numbers on that line. Verify matching GitHub Blocked by links before Ready.'
+      value: "Shipper-Depends-On: pending"
+    validations:
+      required: true
   - type: textarea
     id: context
     attributes:

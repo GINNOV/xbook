@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 function git(...args) {
@@ -13,11 +13,17 @@ if (!/^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)GIN
 }
 const common = path.resolve(git("rev-parse", "--path-format=absolute", "--git-common-dir"));
 if (common !== path.join(path.resolve(repo), ".git")) throw new Error("Use the primary clone.");
-const root = path.join(path.dirname(repo), "worktrees", "Xbook");
+const mac = process.platform === "darwin";
+if (mac && (!statSync("/Volumes/AIWork", { throwIfNoEntry: false }) ||
+    statSync("/Volumes/AIWork").dev === statSync("/Volumes").dev)) {
+  throw new Error("Mount AIWork before creating XBook worktrees.");
+}
+const root = path.join(mac ? "/Volumes/AIWork/code" : path.dirname(repo), "worktrees", "Xbook");
 git("fetch", "origin");
+git("rev-parse", "--verify", "refs/remotes/origin/verification-1");
 mkdirSync(root, { recursive: true });
 
-for (const name of ["pm-manager", "merger", "verification-1", "merge-main"]) {
+for (const name of ["pm-manager", "automation", "merger", "verification-1", "merge-main"]) {
   const destination = path.join(root, name);
   const records = git("worktree", "list", "--porcelain", "-z").split("\0\0");
   const existing = records.map(record => record.split("\0")).find(fields =>
@@ -34,9 +40,9 @@ for (const name of ["pm-manager", "merger", "verification-1", "merge-main"]) {
   } else {
     let source = ["--detach", destination, "origin/main"];
     if (name === "verification-1") {
-      const refs = git("for-each-ref", "--format=%(refname)", "refs/heads/verification-1", "refs/remotes/origin/verification-1").split("\n");
+      const refs = git("for-each-ref", "--format=%(refname)", "refs/heads/verification-1").split("\n");
       source = refs.includes("refs/heads/verification-1") ? [destination, name] :
-        ["-b", name, destination, refs.includes("refs/remotes/origin/verification-1") ? "origin/verification-1" : "origin/main"];
+        ["-b", name, destination, "origin/verification-1"];
     }
     git("worktree", "add", "--lock", "--reason", "Permanent XBook " + name, ...source);
   }
