@@ -48,6 +48,46 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Probe browser controls after EOF (issue #86)
+
+Use stable Rust and Node 24 or newer in `proto1/`. The CLI and synthetic
+fixture share the revision printed by the first command. No npm packages,
+account, model, or existing archive are needed for this probe.
+
+```sh
+git rev-parse HEAD
+cargo test --locked fetch::ego::exchange -- --nocapture --test-threads=1
+```
+
+1. In `after_eof_controls`, two Node children read the embedded script through
+   EOF for the same run and operation. One returns a synthetic article. The
+   other waits for a missing video. After a heartbeat the fixture sends pause.
+   Expect a numbered `Paused` event for command 1 within one second.
+2. The fixture sends stop while paused. Expect `Cancelled` for command 2
+   within one second, one wait call, no accepted late success from either
+   attempt, an empty Research directory and removal of the temporary files.
+3. The other cases check stop before the first action, success already in
+   transit and a failed capture. Partial files, malformed JSON, wrong IDs,
+   duplicate events and out-of-order events cannot advance the reader.
+
+For a separate compatibility check, install Ego Lite, review `ego-browser skill`
+and run the following command. This opt-in test serves a synthetic HTML page
+on loopback, uses one background task space and finishes it in a separate
+round after the same two acknowledgements. The normal CLI still rejects
+loopback capture targets.
+
+```sh
+cargo test --locked ego_loopback -- --ignored --nocapture
+```
+
+The request carries the script inputs, private system temporary directory
+and v1 run, operation and attempt identity. Each side publishes numbered
+JSON files by rename. Only a matching completion releases saved evidence to
+the caller. The script checks controls before browser calls, every 250 ms
+during readiness waits and every 200 ms while paused. An in-flight navigation,
+fetch or evaluation must return before the next check. Pause holds until
+stop in this probe. Scheduling, resume and interactive controls are separate work.
+
 ### Inspect the v1 record fixture
 
 With stable Rust and Cargo, run this from `proto1/` at the revision under review.

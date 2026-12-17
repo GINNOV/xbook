@@ -1,18 +1,75 @@
 // Embedded by ego.rs. Only JSON inputs cross the Rust / Ego Lite boundary.
 const fs = await import("node:fs/promises");
-const { action, url, name, output } = request;
-const openSpace = request.create ? createTaskSpace : useTaskSpace;
-const task = await openSpace(name);
-const page = task.page("p1");
+const { action, url, name, dir, id } = request;
+let task, page;
+let sequence = 0;
+let command = 0;
+let paused = false;
+const cancelled = new Error("Cancelled");
+
+async function emit(type, fields = {}) {
+  const seq = ++sequence;
+  const message = { id, seq, event: { type, ...fields } };
+  const path = dir + "/event-" + seq + ".json";
+  await fs.writeFile(path + ".tmp", JSON.stringify(message), {
+    flag: "wx",
+    mode: 0o600,
+  });
+  await fs.rename(path + ".tmp", path);
+}
+
+async function checkpoint() {
+  do {
+    const seq = command + 1;
+    let input;
+    try {
+      input = await fs.readFile(dir + "/command-" + seq + ".json", "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (input !== undefined) {
+      const msg = JSON.parse(input);
+      if (
+        msg.seq !== seq ||
+        msg.id?.version !== 1 ||
+        msg.id.run !== id.run ||
+        msg.id.operation !== id.operation ||
+        msg.id.attempt !== id.attempt
+      )
+        throw Error("Invalid control identity or sequence");
+      command = seq;
+      if (msg.command === "stop") throw cancelled;
+      if (msg.command !== "pause" || paused) throw Error("Invalid control");
+      paused = true;
+      await emit("paused", { command });
+    }
+    if (paused) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await emit("heartbeat");
+    }
+  } while (paused);
+}
+
+// Each browser call is indivisible. Split cooperative waits into short slices.
+async function step(method, ...args) {
+  await checkpoint();
+  return page[method](...args);
+}
 
 async function until(condition, arg, timeout = 6000) {
-  try {
-    await page.waitForFunction(condition, arg, { timeout });
-    return true;
-  } catch (error) {
-    if (!/timeout|timed out/i.test(error.message)) throw error;
-    return false;
+  for (let remaining = timeout; remaining > 0; remaining -= 250) {
+    await emit("heartbeat");
+    try {
+      await step("waitForFunction", condition, arg, {
+        timeout: Math.min(remaining, 250),
+      });
+      return true;
+    } catch (error) {
+      if (!/timeout|timed out/i.test(error.message)) throw error;
+    }
   }
+  await checkpoint();
+  return false;
 }
 
 async function youtube() {
@@ -27,11 +84,11 @@ async function youtube() {
     throw Error(
       "Video unavailable. Check the link or sign in to YouTube in Ego Lite.",
     );
-  await page.snapshot({ scope: "full_page" });
-  await page.evaluate(() =>
+  await step("snapshot", { scope: "full_page" });
+  await step("evaluate", () =>
     document.querySelector("#description-inline-expander #expand")?.click(),
   );
-  const video = await page.evaluate(() => {
+  const video = await step("evaluate", () => {
     const meta = (key) =>
       document.querySelector('meta[itemprop="' + key + '"]')?.content;
     const count = (key) =>
@@ -77,8 +134,8 @@ async function youtube() {
     };
   });
 
-  await page.snapshot({ scope: "full_page" });
-  const opened = await page.evaluate(() => {
+  await step("snapshot", { scope: "full_page" });
+  const opened = await step("evaluate", () => {
     const button = [
       ...document.querySelectorAll(
         "ytd-video-description-transcript-section-renderer button, button[aria-label='Show transcript']",
@@ -94,7 +151,7 @@ async function youtube() {
           "transcript-segment-view-model, ytd-transcript-segment-renderer",
         ),
     );
-  video.transcript = await page.evaluate(() =>
+  video.transcript = await step("evaluate", () =>
     [
       ...document.querySelectorAll(
         "transcript-segment-view-model, ytd-transcript-segment-renderer",
@@ -114,16 +171,20 @@ async function youtube() {
   if (!action.limit) return video;
   // Only top-level threads in YouTube's default Top comments order. No replies or recommendations.
   for (let pass = 0; pass < 6; pass++) {
-    const before = await page.evaluate((limit) => {
-      const rows = document.querySelectorAll(
-        "ytd-comments ytd-comment-thread-renderer",
-      );
-      if (rows.length < limit)
-        (
-          rows[rows.length - 1] || document.querySelector("ytd-comments")
-        )?.scrollIntoView({ block: "start", behavior: "instant" });
-      return rows.length;
-    }, action.limit);
+    const before = await step(
+      "evaluate",
+      (limit) => {
+        const rows = document.querySelectorAll(
+          "ytd-comments ytd-comment-thread-renderer",
+        );
+        if (rows.length < limit)
+          (
+            rows[rows.length - 1] || document.querySelector("ytd-comments")
+          )?.scrollIntoView({ block: "start", behavior: "instant" });
+        return rows.length;
+      },
+      action.limit,
+    );
     if (before >= action.limit) break;
     if (
       !(await until(
@@ -137,7 +198,8 @@ async function youtube() {
     )
       break;
   }
-  video.comments = await page.evaluate(
+  video.comments = await step(
+    "evaluate",
     (limit) =>
       [...document.querySelectorAll("ytd-comments ytd-comment-thread-renderer")]
         .slice(0, limit)
@@ -182,7 +244,7 @@ async function youtube() {
 async function frame() {
   // A pre-roll can share the content's video element. Wait for the requested
   // recording and verify duration before and after the seek.
-  await page.evaluate(() => {
+  await step("evaluate", () => {
     const v = document.querySelector("video");
     if (v && v.paused && document.querySelector(".ad-showing")) {
       v.muted = true;
@@ -207,11 +269,15 @@ async function frame() {
   );
   if (!valid)
     throw Error("No seekable video frame available (ad, gated or live video).");
-  await page.evaluate((seconds) => {
-    const v = document.querySelector("video");
-    v.pause();
-    v.currentTime = seconds;
-  }, action.seconds);
+  await step(
+    "evaluate",
+    (seconds) => {
+      const v = document.querySelector("video");
+      v.pause();
+      v.currentTime = seconds;
+    },
+    action.seconds,
+  );
   if (
     !(await until((seconds) => {
       const v = document.querySelector("video");
@@ -223,21 +289,26 @@ async function frame() {
     }, action.seconds))
   )
     throw Error("Video seek timed out");
-  const data = await page.evaluate(({ seconds, duration }) => {
-    const v = document.querySelector("video");
-    if (
-      (duration && Math.abs(v.duration - duration) >= 3) ||
-      document.querySelector(".ad-showing, .ad-interrupting") ||
-      Math.abs(v.currentTime - seconds) >= 0.5
-    )
-      return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.min(1600, v.videoWidth);
-    canvas.height = (canvas.width * v.videoHeight) / v.videoWidth;
-    canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
-  }, action);
+  const data = await step(
+    "evaluate",
+    ({ seconds, duration }) => {
+      const v = document.querySelector("video");
+      if (
+        (duration && Math.abs(v.duration - duration) >= 3) ||
+        document.querySelector(".ad-showing, .ad-interrupting") ||
+        Math.abs(v.currentTime - seconds) >= 0.5
+      )
+        return null;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.min(1600, v.videoWidth);
+      canvas.height = (canvas.width * v.videoHeight) / v.videoWidth;
+      canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+    },
+    action,
+  );
   if (!data) throw Error("No verified frame at requested timestamp");
+  await checkpoint();
   await fs.writeFile(action.path, Buffer.from(data, "base64"));
   return true;
 }
@@ -258,8 +329,8 @@ async function xPost() {
   const tweets = new Map();
   let boundary = "scroll limit reached";
   for (let pass = 0; pass < 12; pass++) {
-    await page.snapshot();
-    const batch = await page.evaluate(() => {
+    await step("snapshot");
+    const batch = await step("evaluate", () => {
       const main = document.querySelector("main") || document;
       const end = [
         ...main.querySelectorAll("h2, [role=heading], button, a, span"),
@@ -389,7 +460,7 @@ async function xPost() {
       boundary = "capture limit reached";
       break;
     }
-    await page.evaluate(() => window.scrollBy(0, innerHeight * 0.85));
+    await step("evaluate", () => window.scrollBy(0, innerHeight * 0.85));
     const changed = await until(
       (ids) =>
         [...document.querySelectorAll("article a[href]")].some((a) => {
@@ -401,12 +472,14 @@ async function xPost() {
     );
     if (
       !changed &&
-      (await page.evaluate(
+      (await step(
+        "evaluate",
         () =>
           scrollY + innerHeight >= document.documentElement.scrollHeight - 4,
       ))
     ) {
-      boundary = await page.evaluate(
+      boundary = await step(
+        "evaluate",
         () =>
           [...document.querySelectorAll("main h2")].find((n) =>
             /see all the replies/i.test(n.innerText),
@@ -421,49 +494,54 @@ async function xPost() {
 }
 
 async function resource() {
-  return page.evaluate((limit) => {
-    if (
-      document.querySelector('input[type="password"]') ||
-      /^(Access denied|Just a moment|Sign in|Log in|Page not found|404)/i.test(
-        document.title,
-      )
-    ) {
-      throw Error("Page unavailable, restricted or requires sign-in");
-    }
-    const article =
-      document.querySelector("#readme article, article.markdown-body") ||
-      document.querySelector("main article, article") ||
-      document.querySelector("main, [role=main], pre") ||
-      document.body;
-    const images = [...article.querySelectorAll("img")]
-      .filter(
-        (i) =>
-          i.naturalWidth >= 300 &&
-          i.naturalHeight >= 150 &&
-          /^https?:/.test(i.currentSrc),
-      )
-      .slice(0, 2)
-      .map((i) => ({
-        url: i.currentSrc,
-        caption:
-          i.alt ||
-          i.closest("figure")?.querySelector("figcaption")?.innerText ||
-          "",
-      }));
-    const text = article.innerText.trim();
-    if (!text && !images.length) throw Error("No readable content");
-    return {
-      title: document.title,
-      url: location.href,
-      content:
-        text.slice(0, limit) + (text.length > limit ? "\n[truncated]" : ""),
-      images,
-    };
-  }, action.chars);
+  return step(
+    "evaluate",
+    (limit) => {
+      if (
+        document.querySelector('input[type="password"]') ||
+        /^(Access denied|Just a moment|Sign in|Log in|Page not found|404)/i.test(
+          document.title,
+        )
+      ) {
+        throw Error("Page unavailable, restricted or requires sign-in");
+      }
+      const article =
+        document.querySelector("#readme article, article.markdown-body") ||
+        document.querySelector("main article, article") ||
+        document.querySelector("main, [role=main], pre") ||
+        document.body;
+      const images = [...article.querySelectorAll("img")]
+        .filter(
+          (i) =>
+            i.naturalWidth >= 300 &&
+            i.naturalHeight >= 150 &&
+            /^https?:/.test(i.currentSrc),
+        )
+        .slice(0, 2)
+        .map((i) => ({
+          url: i.currentSrc,
+          caption:
+            i.alt ||
+            i.closest("figure")?.querySelector("figcaption")?.innerText ||
+            "",
+        }));
+      const text = article.innerText.trim();
+      if (!text && !images.length) throw Error("No readable content");
+      return {
+        title: document.title,
+        url: location.href,
+        content:
+          text.slice(0, limit) + (text.length > limit ? "\n[truncated]" : ""),
+        images,
+      };
+    },
+    action.chars,
+  );
 }
 
 async function image() {
-  const valid = await page.evaluate(
+  const valid = await step(
+    "evaluate",
     () =>
       document.contentType.startsWith("image/") &&
       document.images[0]?.naturalWidth > 0 &&
@@ -473,13 +551,14 @@ async function image() {
   // Use the browser's own origin and cookies, including after a CDN redirect.
   const path = action.path + ".part";
   try {
-    const response = await page.fetch(await page.url(), {
+    const response = await step("fetch", await step("url"), {
       saveAs: path,
       timeout: 15000,
     });
     const bytes = (await fs.stat(path)).size;
     if (!response.ok || !bytes || bytes > 20000000)
       throw Error("Image unavailable or over 20 MB");
+    await checkpoint();
     await fs.rename(path, action.path);
     return bytes;
   } finally {
@@ -488,11 +567,11 @@ async function image() {
 }
 
 async function capture() {
-  if (action.type !== "frame" || (await page.url()) !== url) {
-    await page.goto(url, { timeout: 30000 });
+  if (action.type !== "frame" || (await step("url")) !== url) {
+    await step("goto", url, { timeout: 30000 });
   }
   if (action.type === "youtube" || action.type === "frame") {
-    await page.evaluate(() => {
+    await step("evaluate", () => {
       const video = document.querySelector("video");
       if (video) {
         video.muted = true;
@@ -500,11 +579,12 @@ async function capture() {
       }
     });
   }
-  const current = new URL(await page.url());
+  const current = new URL(await step("url"));
   if (
     /^\/(i\/flow\/login|login|signin)(\/|$)/.test(current.pathname) ||
     ["accounts.google.com", "consent.youtube.com"].includes(current.hostname)
   ) {
+    await checkpoint();
     await task.handOff();
     return {
       error:
@@ -528,14 +608,32 @@ async function capture() {
   }
 }
 
-let result;
 try {
-  result = await capture();
+  if (id.version !== 1) throw Error("Unsupported control version");
+  await emit("running");
+  await checkpoint();
+  const openSpace = request.create ? createTaskSpace : useTaskSpace;
+  task = await openSpace(name);
+  await checkpoint();
+  page = task.page("p1");
+  const result = await capture();
+  if (result?.error) {
+    await emit("failed", result);
+  } else {
+    await checkpoint();
+    await emit("saved", { value: result });
+    await checkpoint();
+    await emit("completed");
+  }
 } catch (error) {
-  const message = String(error.message).slice(0, 360);
-  result = {
-    error: message,
-    stopped: /control|ownership|closed|EGO_TASK_SPACE/i.test(message),
-  };
+  if (error === cancelled) {
+    await emit("cancelled", { command });
+  } else {
+    const message = String(error.message).slice(0, 360);
+    await emit("failed", {
+      error: message,
+      stopped:
+        !page || /control|ownership|closed|EGO_TASK_SPACE/i.test(message),
+    });
+  }
 }
-await fs.writeFile(output, JSON.stringify(result), { flag: "wx", mode: 0o600 });

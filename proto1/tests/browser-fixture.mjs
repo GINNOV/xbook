@@ -121,6 +121,7 @@ function installPlayer(window) {
 }
 
 let current;
+let stalledSeek;
 const page = {
   async goto(url) {
     log(url);
@@ -227,7 +228,11 @@ const page = {
     if (video && typeof arg === "number" && video.currentTime === arg)
       timing("seek", performance.now() - start);
     if (!ready) {
-      if (document.querySelector("video")?.seeking) log("timeout " + arg);
+      // One stalled seek now spans several short readiness checks.
+      if (video?.seeking && stalledSeek !== arg) {
+        stalledSeek = arg;
+        log("timeout " + arg);
+      }
       throw Error("timeout");
     }
   },

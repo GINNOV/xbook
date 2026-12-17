@@ -1,10 +1,14 @@
+pub mod exchange;
+
+use crate::model::v1::RunId;
 use anyhow::{Context, Result, ensure};
+use exchange::{Event, Exchange};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use url::{Host, Url};
 
 const SCRIPT: &str = include_str!("ego.mjs");
@@ -13,26 +17,38 @@ const SCRIPT: &str = include_str!("ego.mjs");
 /// Never attach to a user tab or silently change retrieval providers.
 #[derive(Debug, Default)]
 pub struct Browser {
-    name: Option<String>,
+    run_id: Option<RunId>,
+    operation: u64,
     stopped: bool,
 }
 
-fn execute(script: &str) -> Result<()> {
-    let mut child = Command::new("ego-browser")
-        .arg("nodejs")
+fn start(command: &mut Command, script: &str) -> Result<Child> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .context("Start Ego Lite and put ego-browser on PATH")?;
     let write = child.stdin.take().unwrap().write_all(script.as_bytes());
+    if let Err(error) = write {
+        let _ = child.wait_with_output();
+        return Err(error.into());
+    }
+    Ok(child)
+}
+
+fn launch(script: &str) -> Result<Child> {
+    start(Command::new("ego-browser").arg("nodejs"), script)
+}
+
+fn wait(child: Child) -> Result<()> {
     let output = child.wait_with_output()?;
     ensure!(
         output.status.success(),
         "Ego Lite failed. Check browser control and sign-in. {}",
         super::truncate_str(&String::from_utf8_lossy(&output.stderr), 360)
     );
-    write?;
+
     Ok(())
 }
 
@@ -67,7 +83,8 @@ pub fn public_url(raw: &str) -> bool {
 }
 
 impl Browser {
-    pub fn read<T: DeserializeOwned>(&mut self, run: &Path, url: &str, action: Value) -> Result<T> {
+    /// Returns after stdin closes. Keep the exchange alive until child exit.
+    pub fn begin(&mut self, run: &Path, url: &str, mut action: Value) -> Result<(Child, Exchange)> {
         ensure!(
             public_url(url),
             "Expected a public HTTP(S) link without credentials or a custom port"
@@ -76,33 +93,49 @@ impl Browser {
             !self.stopped,
             "Ego Lite session paused. Check browser control before starting another run."
         );
-        let run = fs::canonicalize(run)?;
-        let output = run.join("_ego_result.json");
-        if output.exists() {
-            fs::remove_file(&output)?;
+        let create = self.run_id.is_none();
+        let run_id = match self.run_id {
+            Some(id) => id,
+            None => RunId::new()?,
+        };
+        self.operation += 1;
+        let exchange = Exchange::new(run, run_id, self.operation)?;
+        // A cancelled or superseded child can only write its own private media.
+        if action["path"].is_string() {
+            action["path"] = json!(exchange.media());
         }
-        let create = self.name.is_none();
-        let name = self.name.get_or_insert_with(|| {
-            format!(
-                "XBook {}",
-                chrono::Utc::now().timestamp_nanos_opt().unwrap()
-            )
-        });
-        let request =
-            json!({"create": create,"name":name,"url":url,"output":output,"action":action});
-        let script = format!("const request = {request};\n{SCRIPT}");
-        if let Err(e) = execute(&script) {
-            self.stopped = true;
-            return Err(e);
+        let name = format!("XBook {}", String::from(run_id));
+        let script = exchange.script(&name, create, url, action);
+        self.run_id = Some(run_id);
+        self.stopped = true;
+        Ok((launch(&script)?, exchange))
+    }
+
+    pub fn read<T: DeserializeOwned>(&mut self, run: &Path, url: &str, action: Value) -> Result<T> {
+        let destination = action["path"].as_str().map(std::path::PathBuf::from);
+        let (child, mut exchange) = self.begin(run, url, action)?;
+        wait(child)?;
+        let mut saved = None;
+        while let Some(event) = exchange.next_event()? {
+            match event {
+                Event::Saved { value } => saved = Some(value),
+                Event::Completed {} => {
+                    self.stopped = false;
+                    let response = serde_json::from_value(saved.context("Missing capture")?)?;
+                    if let Some(path) = destination {
+                        fs::copy(exchange.media(), path)?;
+                    }
+                    return Ok(response);
+                }
+                Event::Cancelled { .. } => anyhow::bail!("Ego Lite: cancelled"),
+                Event::Failed { error, stopped } => {
+                    self.stopped = stopped;
+                    anyhow::bail!("Ego Lite: {error}");
+                }
+                _ => {}
+            }
         }
-        let bytes = fs::read(&output).context("Ego Lite did not return a capture")?;
-        fs::remove_file(output)?;
-        let response: Value = serde_json::from_slice(&bytes)?;
-        if let Some(message) = response["error"].as_str() {
-            self.stopped = response["stopped"] == true;
-            anyhow::bail!("Ego Lite: {message}");
-        }
-        Ok(serde_json::from_value(response)?)
+        anyhow::bail!("Ego Lite exited without a terminal event")
     }
 
     pub fn image(&mut self, url: &str, dest: &Path) -> Result<usize> {
@@ -125,16 +158,20 @@ impl Browser {
     }
 
     pub fn finish(&mut self) -> Result<()> {
-        if let Some(name) = self.name.take()
+        if let Some(id) = self.run_id.take()
             && !self.stopped
         {
-            execute(&format!(
-                "const task = await useTaskSpace({}); await task.finish({{keep: []}});",
-                json!(name)
-            ))?;
+            finish_space(&format!("XBook {}", String::from(id)))?;
         }
         Ok(())
     }
+}
+
+fn finish_space(name: &str) -> Result<()> {
+    wait(launch(&format!(
+        "const task = await useTaskSpace({}); await task.finish({{keep: []}});",
+        json!(name)
+    ))?)
 }
 
 impl Drop for Browser {
