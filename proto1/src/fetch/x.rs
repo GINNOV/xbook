@@ -81,7 +81,7 @@ fn capture(
         Some("x.com" | "www.x.com" | "mobile.x.com") => url.to_owned(),
         _ => format!("https://x.com/i/status/{id}"),
     };
-    let data: Conversation = state.browser.read(
+    let data: Conversation = state.jobs.read(
         &state.run_dir,
         &target,
         json!({"type":"x","id":id,"limit":limit.unwrap_or_default(),"single":limit.is_none()}),
@@ -208,7 +208,7 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
                     super::image::guess_ext(url)
                 );
                 let dest = state.assets_dir.join(&file);
-                match state.browser.image(url, &dest) {
+                match state.jobs.image(url, &dest) {
                     Ok(_) if find_duplicate_asset(&state.assets_dir, &dest).is_some() => {
                         fs::remove_file(dest)?;
                     }

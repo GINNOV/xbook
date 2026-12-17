@@ -22,7 +22,7 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
     {
         let ext = guess_ext(&state.input);
         let target = state.assets_dir.join(format!("input_image.{}", ext));
-        let bytes = state.browser.image(&state.input, &target)?;
+        let bytes = state.jobs.image(&state.input, &target)?;
         log_debug(
             state,
             "Stage 1: Ingest",
@@ -83,17 +83,18 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
     Ok(dest)
 }
 
-pub fn run_tesseract_ocr(image_path: &Path, run_dir: &Path) -> Result<OcrResult> {
+pub fn run_tesseract_ocr(image_path: &Path, state: &mut RunState) -> Result<OcrResult> {
     let (width, height) = image::image_dimensions(image_path).unwrap_or((0, 0));
     let rel = image_path
-        .strip_prefix(run_dir)
+        .strip_prefix(&state.run_dir)
         .unwrap_or(image_path)
         .to_string_lossy()
         .to_string();
 
     // Run tesseract TSV to capture both text layout and confidence
-    let out = Command::new("tesseract")
-        .args([
+    let out = state
+        .jobs
+        .local(Command::new("tesseract").args([
             &fs::canonicalize(image_path)?.to_string_lossy(),
             "stdout",
             "--oem",
@@ -101,8 +102,7 @@ pub fn run_tesseract_ocr(image_path: &Path, run_dir: &Path) -> Result<OcrResult>
             "--psm",
             "3",
             "tsv",
-        ])
-        .output()
+        ]))
         .context("failed to execute tesseract")?;
 
     if !out.status.success() {

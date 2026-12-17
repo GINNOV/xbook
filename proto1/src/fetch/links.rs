@@ -127,7 +127,7 @@ fn fetch_single_resource(
                 .collect(),
         }
     } else {
-        state.browser.read(
+        state.jobs.read(
             &state.run_dir,
             url,
             json!({"type":"resource","chars":max_chars}),
@@ -141,7 +141,7 @@ fn fetch_single_resource(
             super::image::guess_ext(&image.url)
         );
         let path = state.run_dir.join(&rel);
-        match state.browser.image(&image.url, &path) {
+        match state.jobs.image(&image.url, &path) {
             Ok(_) if super::find_duplicate_asset(&state.assets_dir, &path).is_some() => {
                 fs::remove_file(path)?;
             }

@@ -148,7 +148,7 @@ fn blob_name(hash: &ContentHash, copy: u32) -> String {
     format!("{}-{copy}.blob", hash.as_str())
 }
 
-fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
     let temp = path.with_file_name(format!(".{}.tmp", String::from(RunId::new()?)));
     let mut file = File::create_new(&temp)?;
     let result = (|| {

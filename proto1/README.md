@@ -48,6 +48,39 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Check pause, stop and restart (issue #87)
+
+Use stable Rust and Node 24 or newer. From `proto1/`, run the pinned CLI
+against its disposable controller fixture. Both use the revision printed below.
+The fixture puts only its stand-ins on PATH. It needs no account or model.
+
+```sh
+git rev-parse HEAD
+node --test tests/controller.test.mjs
+```
+
+1. The first test sends `pause` during the 45-second synthetic frame wait.
+   Expect acknowledgement in under 1,000 ms and no new work until `resume`.
+   The interrupted attempt retires. The resumed attempt uses the same space.
+2. The second test sends `stop` to a stuck child. Expect an unconfirmed browser
+   stop. Neither takeover nor a reader-owned page permits resume or cleanup.
+   After control returns, expect stage 5, one prior model call charged,
+   no repeated ingest, and a single finish in a separate round.
+3. Check that the other tests pass, including late media, duplicate events,
+   changed evidence, consent, noisy pipes, blocked OCR and model calls, and
+   loss of ownership just before cleanup.
+
+In a terminal, type `pause`, `resume` or `stop` and press Enter. For scripted
+input use `run --control`. To restart after stop, use
+`cargo run --locked -- resume <run-folder-name>` from `proto1/` with the folder name under `runs/`.
+Only resume your own trusted local runs. Keep the hidden checkpoint files
+private. They contain run settings, input context and accounting.
+Resume verifies the saved evidence and any active browser space. A missing
+space or changed evidence blocks resume. Start a new capture in that case.
+The controller waits up to 650 ms for cancellation before terminating its
+child. An in-flight browser call may still complete. Only a matching
+cancellation event confirms that the browser round stopped.
+
 ### Probe browser controls after EOF (issue #86)
 
 Use stable Rust and Node 24 or newer in `proto1/`. The CLI and synthetic
@@ -86,7 +119,7 @@ JSON files by rename. Only a matching completion releases saved evidence to
 the caller. The script checks controls before browser calls, every 250 ms
 during readiness waits and every 200 ms while paused. An in-flight navigation,
 fetch or evaluation must return before the next check. Pause holds until
-stop in this probe. Scheduling, resume and interactive controls are separate work.
+stop in this probe. The controller fixture above exercises resume.
 
 ### Inspect the v1 record fixture
 
@@ -223,8 +256,11 @@ cargo test --locked inspect_quick_ledger -- --nocapture --test-threads=1
    The remaining part and review finish with three total calls, 60,001 tokens
    and one image. Missing usage keeps the estimate and missing prices stay unknown.
 
-The profile limits below belong to the ledger API. The existing launcher still
-uses its original flags. Storage and model dispatch are separate integrations.
+The profile limits below belong to the ledger API. The launcher retains its
+original selection flags. Its controller saves the Deep ledger for active time
+and estimated model calls, tokens and images across interruptions. Estimates
+use one input token per four bytes rounded up and 4,096 output tokens per call.
+The ledger also holds 50,000 input and 2,048 output tokens for review.
 
 | Allowance | Quick | Deep | Comprehensive |
 | --- | ---: | ---: | ---: |

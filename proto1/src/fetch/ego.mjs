@@ -26,6 +26,8 @@ async function checkpoint() {
       input = await fs.readFile(dir + "/command-" + seq + ".json", "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
+      // A detached round must stop once its controller retires the attempt.
+      await fs.access(dir);
     }
     if (input !== undefined) {
       const msg = JSON.parse(input);
@@ -612,7 +614,7 @@ try {
   if (id.version !== 1) throw Error("Unsupported control version");
   await emit("running");
   await checkpoint();
-  const openSpace = request.create ? createTaskSpace : useTaskSpace;
+  const openSpace = request.create ? createTaskSpace : ownedSpace;
   task = await openSpace(name);
   await checkpoint();
   page = task.page("p1");

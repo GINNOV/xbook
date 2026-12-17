@@ -118,7 +118,7 @@ impl StageId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StageStatus {
     Pending,
     Running,
@@ -219,7 +219,7 @@ pub struct ArtifactInfo {
     pub lines: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DebugEntry {
     pub timestamp: DateTime<Utc>,
     pub stage: String,
@@ -227,13 +227,16 @@ pub struct DebugEntry {
     pub body: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RunState {
-    pub browser: crate::fetch::ego::Browser,
+    #[serde(skip)]
+    pub jobs: crate::supervisor::Supervisor,
     pub input: String,
     pub link_id: String,
     pub kind: LinkKind,
+    #[serde(skip)]
     pub run_dir: PathBuf,
+    #[serde(skip)]
     pub assets_dir: PathBuf,
     pub backend: AiBackend,
     pub budget: BudgetConfig,
@@ -269,7 +272,7 @@ impl RunState {
             .collect();
 
         Self {
-            browser: Default::default(),
+            jobs: Default::default(),
             input: trimmed,
             link_id,
             kind,
@@ -376,7 +379,7 @@ impl RunState {
 
 // Legacy run-folder labels are chosen before download. Never use a folder label
 // as a portable image ID. SourceRecord::image takes the captured bytes.
-fn classify_input(input: &str) -> (LinkKind, String) {
+pub(crate) fn classify_input(input: &str) -> (LinkKind, String) {
     let trimmed = input.trim();
 
     // Check YouTube URL patterns

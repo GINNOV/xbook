@@ -8,11 +8,13 @@ mod debug_log;
 mod fetch;
 mod model;
 mod pipeline;
+mod supervisor;
 mod tui;
 
 use anyhow::Result;
 use model::{AiBackend, BudgetConfig, RunState};
 use std::env;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<()> {
@@ -29,6 +31,21 @@ fn main() -> Result<()> {
             Ok(())
         }
         "run" => run_cli_mode(&args[1..], &runs_root),
+        "resume" => {
+            let name = args
+                .get(1)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                })
+                .ok_or_else(|| anyhow::anyhow!("Expected a run folder name"))?;
+            supervisor::listen();
+            let mut state = supervisor::recovery::restore(&runs_root.join(name))?;
+            pipeline::continue_run(&mut state, &mut |s| println!("  -> {}", s.last_message))?;
+            println!("Obsidian note: {}", state.artifact_path("note").display());
+            Ok(())
+        }
         "tui" => {
             let initial = args.get(1).map(|input| {
                 RunState::new(
@@ -54,6 +71,9 @@ fn main() -> Result<()> {
 }
 
 fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
+    if std::io::stdin().is_terminal() {
+        supervisor::listen();
+    }
     let mut backend = ai::detect_default_backend();
     let mut budget = BudgetConfig::default();
     let mut extra_urls: Vec<String> = Vec::new();
@@ -67,6 +87,7 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("Missing value for {arg}"))
         };
         match arg.as_str() {
+            "--control" => supervisor::listen(),
             "--backend" | "-b" => {
                 backend = AiBackend::from_str_loose(value()?)
                     .ok_or_else(|| anyhow::anyhow!("Choose codex, claude or gemini"))?
@@ -135,8 +156,11 @@ USAGE:
   ./proto1/note [OPTIONS] <URL_OR_PATH>        Create a note from the repository root
   cargo run -- <URL_OR_IMAGE_PATH>              Launch TUI preloaded with bookmark
   cargo run -- run [OPTIONS] <URL_OR_PATH>      Run all 6 stages non-interactively
+  cargo run -- resume <RUN_FOLDER_NAME>         Verify and resume an interrupted run
 
+While running, type pause or stop and press Enter. Type resume after pause.
 OPTIONS:
+  --control                         Read control lines from piped stdin
   --backend <claude|codex|gemini>   Local AI CLI backend (default: auto-detected)
   --max-links <N>                   Follow 0–5 links, one level deep (default 3)
   --max-comments <N>                Read 0–30 comments (default 30)

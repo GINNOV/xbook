@@ -1,10 +1,19 @@
 use super::*;
-use crate::fetch::ego::{finish_space, launch, start};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+fn start(command: &mut Command, script: &str) -> Result<Child> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().unwrap().write_all(script.as_bytes())?;
+    Ok(child)
+}
 
 struct Fixture {
     archive: PathBuf,
@@ -227,8 +236,13 @@ fn ego_loopback() -> Result<()> {
     let mut exchange = fixture.attempt()?;
     let name = format!("XBook probe {}", exchange.id.attempt);
     let script = exchange.script(&name, true, &url, json!({"type":"youtube","id":"absent"}));
-    let child = launch(&script)?;
+    let child = start(&mut super::super::ego(), &script)?;
     interrupt(&mut exchange, child)?;
     server.join().unwrap()?;
-    finish_space(&name)
+    let cleanup = Exchange::new(&fixture.archive, fixture.run, 2)?;
+    let receipt = cleanup.media();
+    let script = super::super::ownership_script(&name, true, &receipt);
+    ensure!(start(&mut super::super::ego(), &script)?.wait()?.success());
+    ensure!(fs::read(receipt)? == b"ok");
+    Ok(())
 }

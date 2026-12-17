@@ -1,55 +1,87 @@
 pub mod exchange;
 
-use crate::model::v1::RunId;
+use crate::supervisor::{Cancel, Supervisor};
 use anyhow::{Context, Result, ensure};
-use exchange::{Event, Exchange};
+use exchange::{Control, Event, Exchange};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 use url::{Host, Url};
 
 const SCRIPT: &str = include_str!("ego.mjs");
 
-/// Every browser round, including media retrieval, reuses the initial page.
-/// Never attach to a user tab or silently change retrieval providers.
-#[derive(Debug, Default)]
-pub struct Browser {
-    run_id: Option<RunId>,
-    operation: u64,
-    stopped: bool,
+const OWNERSHIP: &str = include_str!("ego/ownership.mjs");
+
+pub struct Round {
+    exchange: Exchange,
+    saved: Option<Value>,
+    completed: bool,
+    failure: Option<(String, bool)>,
+    sent: Option<Control>,
+    pub cancelled: bool,
 }
 
-fn start(command: &mut Command, script: &str) -> Result<Child> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Start Ego Lite and put ego-browser on PATH")?;
-    let write = child.stdin.take().unwrap().write_all(script.as_bytes());
-    if let Err(error) = write {
-        let _ = child.wait_with_output();
-        return Err(error.into());
+impl Round {
+    fn new(exchange: Exchange) -> Self {
+        Self {
+            exchange,
+            saved: None,
+            completed: false,
+            failure: None,
+            sent: None,
+            cancelled: false,
+        }
     }
-    Ok(child)
+
+    pub fn terminal(&self) -> bool {
+        self.failure.is_some() || self.completed || self.cancelled
+    }
+
+    pub fn poll(&mut self, cancel: Cancel) -> Result<()> {
+        if self.terminal() {
+            return Ok(());
+        }
+        let command = match cancel {
+            Cancel::Pause if self.sent.is_none() => Some(Control::Pause),
+            Cancel::Stop if self.sent != Some(Control::Stop) => Some(Control::Stop),
+            _ => None,
+        };
+        if let Some(command) = command {
+            self.exchange.send(command)?;
+            self.sent = Some(command);
+        }
+        // Bound each turn so even a stream of heartbeats cannot starve stop.
+        for _ in 0..64 {
+            let Some(event) = self.exchange.next_event()? else {
+                break;
+            };
+            match event {
+                Event::Paused { .. } => {
+                    eprintln!("Pause acknowledged");
+                    // v1 has no resume command. Retire this attempt cooperatively.
+                    if self.sent != Some(Control::Stop) {
+                        self.exchange.send(Control::Stop)?;
+                        self.sent = Some(Control::Stop);
+                    }
+                }
+                Event::Saved { value } => self.saved = Some(value),
+                Event::Completed {} => self.completed = true,
+                Event::Failed { error, stopped } => self.failure = Some((error, stopped)),
+                Event::Cancelled { .. } => self.cancelled = true,
+                Event::Running {} | Event::Heartbeat {} => {}
+            }
+        }
+        Ok(())
+    }
 }
 
-fn launch(script: &str) -> Result<Child> {
-    start(Command::new("ego-browser").arg("nodejs"), script)
-}
-
-fn wait(child: Child) -> Result<()> {
-    let output = child.wait_with_output()?;
-    ensure!(
-        output.status.success(),
-        "Ego Lite failed. Check browser control and sign-in. {}",
-        super::truncate_str(&String::from_utf8_lossy(&output.stderr), 360)
-    );
-
-    Ok(())
+fn ego() -> Command {
+    let mut cmd = Command::new("ego-browser");
+    cmd.arg("nodejs");
+    cmd
 }
 
 pub fn public_url(raw: &str) -> bool {
@@ -82,60 +114,74 @@ pub fn public_url(raw: &str) -> bool {
         .any(|suffix| domain.ends_with(suffix))
 }
 
-impl Browser {
-    /// Returns after stdin closes. Keep the exchange alive until child exit.
-    pub fn begin(&mut self, run: &Path, url: &str, mut action: Value) -> Result<(Child, Exchange)> {
+impl Supervisor {
+    fn space_name(&self) -> String {
+        format!("XBook {}", String::from(self.progress().run))
+    }
+
+    pub fn read<T: DeserializeOwned>(
+        &mut self,
+        run: &Path,
+        url: &str,
+        mut action: Value,
+    ) -> Result<T> {
         ensure!(
             public_url(url),
             "Expected a public HTTP(S) link without credentials or a custom port"
         );
-        ensure!(
-            !self.stopped,
-            "Ego Lite session paused. Check browser control before starting another run."
-        );
-        let create = self.run_id.is_none();
-        let run_id = match self.run_id {
-            Some(id) => id,
-            None => RunId::new()?,
-        };
-        self.operation += 1;
-        let exchange = Exchange::new(run, run_id, self.operation)?;
-        // A cancelled or superseded child can only write its own private media.
-        if action["path"].is_string() {
+        let operation = self.dispatch()?;
+        let exchange = Exchange::new(run, self.progress().run, operation)?;
+        let destination = action["path"].as_str().map(std::path::PathBuf::from);
+        if destination.is_some() {
             action["path"] = json!(exchange.media());
         }
-        let name = format!("XBook {}", String::from(run_id));
-        let script = exchange.script(&name, create, url, action);
-        self.run_id = Some(run_id);
-        self.stopped = true;
-        Ok((launch(&script)?, exchange))
-    }
-
-    pub fn read<T: DeserializeOwned>(&mut self, run: &Path, url: &str, action: Value) -> Result<T> {
-        let destination = action["path"].as_str().map(std::path::PathBuf::from);
-        let (child, mut exchange) = self.begin(run, url, action)?;
-        wait(child)?;
-        let mut saved = None;
-        while let Some(event) = exchange.next_event()? {
-            match event {
-                Event::Saved { value } => saved = Some(value),
-                Event::Completed {} => {
-                    self.stopped = false;
-                    let response = serde_json::from_value(saved.context("Missing capture")?)?;
-                    if let Some(path) = destination {
-                        fs::copy(exchange.media(), path)?;
-                    }
-                    return Ok(response);
-                }
-                Event::Cancelled { .. } => anyhow::bail!("Ego Lite: cancelled"),
-                Event::Failed { error, stopped } => {
-                    self.stopped = stopped;
-                    anyhow::bail!("Ego Lite: {error}");
-                }
-                _ => {}
-            }
+        let create = !self.progress().space;
+        let script = exchange.script(&self.space_name(), create, url, action);
+        let mut round = Round::new(exchange);
+        if create {
+            self.set_space(true)?;
         }
-        anyhow::bail!("Ego Lite exited without a terminal event")
+        let result = self.execute(
+            &mut ego(),
+            script,
+            Duration::from_secs(120),
+            Some(&mut round),
+        );
+        // Fail closed on missing terminal evidence, child failure or bad sequence.
+        if self.cancel == Cancel::Active {
+            self.cancel = Cancel::Halt;
+        }
+        let out = result.context("Ego Lite round failed")?;
+        ensure!(
+            out.status.success(),
+            "Ego Lite failed. Check browser control and sign-in."
+        );
+        if let Some((error, stopped)) = round.failure {
+            let lower = error.to_ascii_lowercase();
+            if !stopped
+                && ![
+                    "control",
+                    "ownership",
+                    "takeover",
+                    "sign-in",
+                    "sign in",
+                    "consent",
+                ]
+                .iter()
+                .any(|term| lower.contains(term))
+            {
+                self.cancel = Cancel::Active;
+            }
+            anyhow::bail!("Ego Lite: {error}");
+        }
+        ensure!(round.completed, "Ego Lite exited without a terminal event");
+        self.cancel = Cancel::Active;
+        let response = serde_json::from_value(round.saved.context("Missing capture")?)?;
+        self.gate()?;
+        if let Some(path) = destination {
+            fs::copy(round.exchange.media(), path)?;
+        }
+        Ok(response)
     }
 
     pub fn image(&mut self, url: &str, dest: &Path) -> Result<usize> {
@@ -153,33 +199,47 @@ impl Browser {
         Ok(bytes)
     }
 
-    pub fn stopped(&self) -> bool {
-        self.stopped
-    }
-
-    pub fn finish(&mut self) -> Result<()> {
-        if let Some(id) = self.run_id.take()
-            && !self.stopped
+    pub fn verify_space(&mut self, run: &Path, finish: bool) -> Result<()> {
+        if !self.progress().space {
+            return Ok(());
+        }
+        let operation = self.dispatch()?;
+        let mut round = Round::new(Exchange::new(run, self.progress().run, operation)?);
+        let receipt = round.exchange.media();
+        let script = ownership_script(&self.space_name(), finish, &receipt);
+        let result = self.execute(
+            &mut ego(),
+            script,
+            Duration::from_secs(10),
+            Some(&mut round),
+        );
+        if !result.is_ok_and(|out| out.status.success())
+            || fs::read(receipt).ok().as_deref() != Some(b"ok")
         {
-            finish_space(&format!("XBook {}", String::from(id)))?;
+            self.cancel = Cancel::Halt;
+            anyhow::bail!("Browser ownership or completion unconfirmed. No further actions");
+        }
+        if finish {
+            self.set_space(false)?;
         }
         Ok(())
     }
 }
 
-fn finish_space(name: &str) -> Result<()> {
-    wait(launch(&format!(
-        "const task = await useTaskSpace({}); await task.finish({{keep: []}});",
-        json!(name)
-    ))?)
-}
-
-impl Drop for Browser {
-    fn drop(&mut self) {
-        if let Err(e) = self.finish() {
-            eprintln!("Could not finish Ego Lite session: {e}");
-        }
-    }
+fn ownership_script(name: &str, finish: bool, receipt: &Path) -> String {
+    format!(
+        r#"{OWNERSHIP}
+const fs = await import("node:fs/promises");
+const task = await ownedSpace({});
+const receipt = {};
+const dir = (await import("node:path")).dirname(receipt);
+if ((await fs.readdir(dir)).includes("command-1.json")) throw Error("Cancelled");
+if ({finish}) await task.finish({{keep: []}});
+await fs.writeFile(receipt, "ok", {{flag:"wx"}});
+"#,
+        json!(name),
+        json!(receipt)
+    )
 }
 
 #[cfg(test)]

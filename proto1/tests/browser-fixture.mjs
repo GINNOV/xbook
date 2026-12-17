@@ -23,6 +23,8 @@ const input = readFileSync(0, "utf8");
 const log = (line) => appendFileSync("rounds", line + "\n");
 function task(name) {
   return {
+    ownership: "agent",
+    tabs: () => [{ label: "p1", openedBy: "agent" }],
     page(label) {
       assert.equal(label, "p1");
       return page;

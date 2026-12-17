@@ -1,0 +1,136 @@
+//! Private runtime state for the legacy six-stage launcher. Only committed
+//! files enter the next attempt. Browser and model exchange files never do.
+use super::Supervisor;
+use crate::checkpoint::publish;
+use crate::model::{
+    RunState,
+    v1::{ContentHash, RunId, V1},
+};
+use anyhow::{Result, ensure};
+use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type Files = BTreeMap<PathBuf, ContentHash>;
+const HEAD: &str = ".resume.json";
+
+pub(super) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
+    let data = serde_json::to_string(value)?;
+    publish(
+        path,
+        &serde_json::to_vec(&(ContentHash::of(data.as_bytes()), data))?,
+    )
+}
+
+pub(super) fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    ensure!(path.symlink_metadata()?.is_file(), "Invalid checkpoint");
+    let (hash, data): (ContentHash, String) = serde_json::from_slice(&fs::read(path)?)?;
+    ensure!(
+        ContentHash::of(data.as_bytes()) == hash,
+        "Damaged checkpoint"
+    );
+    Ok(serde_json::from_str(&data)?)
+}
+
+fn files(state: &RunState) -> Result<Files> {
+    ensure!(
+        state.assets_dir.symlink_metadata()?.is_dir(),
+        "Invalid assets directory"
+    );
+    let mut files = Files::new();
+    for dir in [&state.run_dir, &state.assets_dir] {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if dir == &state.run_dir
+                && (path.extension().is_none_or(|e| e != "md")
+                    || path == state.artifact_path("debug"))
+            {
+                continue;
+            }
+            ensure!(
+                path.symlink_metadata()?.is_file(),
+                "Unexpected evidence path"
+            );
+            files.insert(
+                path.strip_prefix(&state.run_dir)?.to_owned(),
+                ContentHash::of(&fs::read(path)?),
+            );
+        }
+    }
+    Ok(files)
+}
+
+fn relocate(state: &mut RunState, root: &Path) {
+    state.run_dir = root.into();
+    state.assets_dir = root.join("assets");
+}
+
+pub fn checkpoint(state: &mut RunState) -> Result<()> {
+    state.jobs.persist()?;
+    save(
+        &state.run_dir.join(HEAD),
+        &(V1, state.jobs.progress().run, &*state, files(state)?),
+    )
+}
+
+pub fn restore(root: &Path) -> Result<RunState> {
+    ensure!(root.symlink_metadata()?.is_dir(), "Invalid run directory");
+    let (_, run, mut state, expected): (V1, RunId, RunState, Files) = load(&root.join(HEAD))?;
+    relocate(&mut state, root);
+    ensure!(
+        (state.kind, state.link_id.clone()) == crate::model::classify_input(&state.input),
+        "Source changed"
+    );
+    ensure!(!state.artifact_path("note").exists(), "Already complete");
+    state.jobs = Supervisor::open(root, Some(run))?;
+    ensure!(
+        files(&state)? == expected,
+        "Evidence changed. Original preserved"
+    );
+    state.jobs.persist()?;
+    state.jobs.verify_space(root, false)?;
+    eprintln!(
+        "Verified checkpoint. Charged model calls = {}",
+        state.jobs.progress().ledger.usage().calls
+    );
+    Ok(state)
+}
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn attempt<T>(
+    state: &mut RunState,
+    work: impl FnOnce(&mut RunState) -> Result<T>,
+) -> Result<T> {
+    let attempt = state.jobs.begin_attempt()?;
+    let root = state.run_dir.clone();
+    let before = files(state)?;
+    let dir = root.join(format!(".stage-{}", String::from(attempt)));
+    fs::create_dir(&dir)?;
+    let scratch = Scratch(dir);
+    fs::create_dir(scratch.0.join("assets"))?;
+    for path in before.keys() {
+        fs::copy(root.join(path), scratch.0.join(path))?;
+    }
+    relocate(state, &scratch.0);
+    let result = work(state).and_then(|value| {
+        state.jobs.gate()?;
+        Ok((value, files(state)?))
+    });
+    relocate(state, &root);
+    let (value, after) = result?;
+    ensure!(files(state)? == before, "Evidence changed during stage");
+    state.jobs.gate()?;
+    for (path, hash) in after {
+        if before.get(&path) != Some(&hash) {
+            fs::rename(scratch.0.join(&path), root.join(path))?;
+        }
+    }
+    Ok(value)
+}
