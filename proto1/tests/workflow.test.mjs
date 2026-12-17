@@ -5,18 +5,20 @@ import {
   mkdtempSync,
   writeFileSync,
   readFileSync,
+  readdirSync,
   existsSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 
 const root = join(import.meta.dirname, "..");
 const cargo = process.env.CARGO || "cargo";
 execFileSync(cargo, ["build", "--locked", "--quiet"], { cwd: root });
 const binary = join(root, "target/debug/proto1");
 
-function fixture(t) {
+function fixture(t, maxFrames = 0) {
   const cwd = mkdtempSync(join(tmpdir(), "xbook-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   writeFileSync(join(cwd, "Cargo.toml"), "");
@@ -30,7 +32,15 @@ prompt=$(cat)
 case "$prompt" in
   *"inspecting a real bookmarked image"*)
     echo '{"visual_description":"Source image","cleaned_text":"Captured text"}' ;;
+  *"selecting key video frames"*)
+    echo "$FRAME_PLAN" ;;
+  *"Inspect this real video frame"*)
+    echo '{"keep":true,"description":"Synthetic frame"}' ;;
   *"disciplined research planner"*)
+    if [ -n "$LINK_PLAN" ]; then
+      echo "$LINK_PLAN"
+      exit 0
+    fi
     echo '{"pursue":[{"url":"https://invented.example.org","reason":"","what_to_extract":""},{"url":"https://docs.example.org/guide","reason":"Documentation","what_to_extract":"Details"}],"skip":[],"reasoning_summary":"Read the guide."}' ;;
   *"Check the entire note"*)
     echo "VERDICT: $REVIEW" ;;
@@ -47,16 +57,20 @@ esac
   return {
     cwd,
     run(url, env = {}, options = []) {
-      return spawnSync(binary, ["run", "--max-frames", "0", ...options, url], {
-        encoding: "utf8",
-        cwd,
-        env: {
-          REVIEW: "PASS",
-          PATH: cwd + ":" + process.env.PATH,
-          FIXTURE: join(import.meta.dirname, "browser-fixture.mjs"),
-          ...env,
+      return spawnSync(
+        binary,
+        ["run", "--max-frames", String(maxFrames), ...options, url],
+        {
+          encoding: "utf8",
+          cwd,
+          env: {
+            REVIEW: "PASS",
+            PATH: cwd + ":" + process.env.PATH,
+            FIXTURE: join(import.meta.dirname, "browser-fixture.mjs"),
+            ...env,
+          },
         },
-      });
+      );
     },
     read: (file) => readFileSync(join(cwd, file), "utf8"),
     exists: (file) => existsSync(join(cwd, file)),
@@ -85,6 +99,117 @@ test("one Ego Lite task reads the video, 30 comments and only the approved page"
     "reuse " + name,
     "finish " + name,
   ]);
+});
+
+const targets = [408, 502, 681, 894, 3274];
+const pages = ["guide", "branches", "remotes"].map(
+  (path) => "https://docs.example.org/" + path,
+);
+
+// fb38057 stops at the first extraction error. Keep this oracle when adding recovery.
+const baseline = {
+  events: ["seek 408", "captured 408", "seek 502", "timeout 502"],
+  files: ["frame_01_408s.jpg"],
+};
+
+async function replay(t, stuckAt) {
+  const f = fixture(t, targets.length);
+  for (const seconds of targets) {
+    // Distinct pixels keep real SHA-256 deduplication active.
+    await sharp({
+      create: {
+        width: 16,
+        height: 9,
+        channels: 3,
+        background: { r: seconds % 256, g: 100, b: 200 },
+      },
+    })
+      .jpeg()
+      .toFile(join(f.cwd, seconds + ".jpg"));
+  }
+  const result = f.run("https://youtu.be/12345678901", {
+    STUCK_AT: stuckAt,
+    FRAME_PLAN: JSON.stringify({
+      frames: targets.map((timestamp_sec) => ({
+        timestamp_sec,
+        reason: "Git demo",
+      })),
+    }),
+    LINK_PLAN: JSON.stringify({
+      pursue: pages.map((url) => ({
+        url,
+        reason: "Git",
+        what_to_extract: "Details",
+      })),
+      skip: [],
+      reasoning_summary: "Read three pages.",
+    }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const dir = "runs/yt_12345678901/";
+  const read = (suffix) => f.read(dir + "yt_12345678901_" + suffix + ".md");
+  assert.match(read("metadata"), /Duration: 01:08:30/);
+  const transcript = read("transcript");
+  assert.equal(transcript.length, 63_266);
+  assert.equal(transcript.match(/^\[/gm)?.length, 581);
+  assert.equal(read("comments").match(/^## /gm)?.length, 30);
+  const resources = read("linked_resources");
+  assert.deepEqual(
+    [...resources.matchAll(/^Real documentation (\S+)/gm)].map((m) => m[1]),
+    pages,
+  );
+  assert.deepEqual(
+    [...read("debug").matchAll(/^- `\[([\d:]+)\]` \(\d+s\) —/gm)].map(
+      (m) => m[1],
+    ),
+    ["06:48", "08:22", "11:21", "14:54", "54:34"],
+  );
+  const events = f
+    .read("rounds")
+    .split("\n")
+    .filter((line) => /^(seek|captured|timeout) /.test(line));
+  const files = readdirSync(join(f.cwd, dir, "assets")).sort();
+  for (const file of files) {
+    const seconds = file.match(/_(\d+)s\.jpg$/)[1];
+    assert.deepEqual(
+      readFileSync(join(f.cwd, dir, "assets", file)),
+      readFileSync(join(f.cwd, seconds + ".jpg")),
+    );
+  }
+  const visuals = read("visuals");
+  assert.deepEqual(
+    [...visuals.matchAll(/Original File:\*\* `assets\/([^`]+)`/g)].map(
+      (m) => m[1],
+    ),
+    files,
+  );
+  t.diagnostic(JSON.stringify({ events, files }));
+  return { events, files, visuals };
+}
+
+test("Git replay with second seek unavailable", async (t) => {
+  const { events, files, visuals } = await replay(t, 502);
+  assert.deepEqual({ events, files }, baseline);
+  assert.match(
+    visuals,
+    /\[08:22\]` extraction failed: Ego Lite: Video seek timed out/,
+  );
+});
+
+test("Git replay with healthy player", async (t) => {
+  const { events, files, visuals } = await replay(t);
+  assert.deepEqual(
+    events,
+    targets.flatMap((s) => ["seek " + s, "captured " + s]),
+  );
+  assert.deepEqual(files, [
+    "frame_01_408s.jpg",
+    "frame_02_502s.jpg",
+    "frame_03_681s.jpg",
+    "frame_04_894s.jpg",
+    "frame_05_3274s.jpg",
+  ]);
+  assert.doesNotMatch(visuals, /extraction failed/);
 });
 
 test("X keeps follow-ups separate, excludes recommendations and preserves earlier captures", (t) => {
