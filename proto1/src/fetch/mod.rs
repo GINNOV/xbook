@@ -1,26 +1,15 @@
+pub mod ego;
 pub mod image;
 pub mod links;
 pub mod x;
 pub mod youtube;
 
 use crate::model::CandidateUrl;
-use anyhow::{Context, Result};
 use regex::Regex;
-use reqwest::blocking::Client;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
-
-pub fn http_client() -> Result<Client> {
-    Client::builder()
-        .user_agent("proto1-bookmark-research/0.1 (+https://local.proto1)")
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .context("failed to build HTTP client")
-}
 
 pub fn extract_urls_from_text(text: &str, source_tag: &str) -> Vec<CandidateUrl> {
     let re = Regex::new(r#"https?://[^\s<>"'`\)\]]+"#).expect("valid url regex");
@@ -30,7 +19,7 @@ pub fn extract_urls_from_text(text: &str, source_tag: &str) -> Vec<CandidateUrl>
     for line in text.lines() {
         for m in re.find_iter(line) {
             let cleaned = trim_url_trailing(m.as_str());
-            if cleaned.len() < 12 || !seen.insert(cleaned.clone()) {
+            if !seen.insert(cleaned.clone()) {
                 continue;
             }
             let snippet = truncate_str(line.trim(), 160);
@@ -47,7 +36,10 @@ pub fn extract_urls_from_text(text: &str, source_tag: &str) -> Vec<CandidateUrl>
 pub fn trim_url_trailing(raw: &str) -> String {
     let mut s = raw.trim().to_string();
     while let Some(last) = s.chars().last() {
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '>' | '"' | '\'') {
+        if matches!(
+            last,
+            '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '>' | '"' | '\''
+        ) {
             s.pop();
         } else {
             break;
@@ -89,7 +81,6 @@ pub fn is_noise_url(url: &str) -> Option<&'static str> {
         ("utm_source=sponsor", "sponsor/affiliate link"),
         ("amzn.to/", "affiliate shortlink"),
         ("amazon.com/dp/", "affiliate/store link"),
-        ("t.co/", "unresolved t.co shortlink"),
     ];
 
     for (pat, reason) in noise_patterns {
@@ -100,35 +91,11 @@ pub fn is_noise_url(url: &str) -> Option<&'static str> {
     None
 }
 
-pub fn download_binary(client: &Client, url: &str, dest: &Path, max_bytes: usize) -> Result<usize> {
-    let resp = client
-        .get(url)
-        .send()
-        .with_context(|| format!("GET failed for {}", url))?;
-    if !resp.status().is_success() {
-        anyhow::bail!("HTTP {} for {}", resp.status(), url);
-    }
-    let bytes = resp.bytes().context("failed reading response bytes")?;
-    if bytes.len() > max_bytes {
-        anyhow::bail!(
-            "asset too large ({} bytes > {} cap): {}",
-            bytes.len(),
-            max_bytes,
-            url
-        );
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(dest, &bytes)?;
-    Ok(bytes.len())
-}
-
 pub fn dedup_candidates(candidates: Vec<CandidateUrl>) -> Vec<CandidateUrl> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for c in candidates {
-        let key = c.url.trim_end_matches('/').to_ascii_lowercase();
+        let key = c.url.trim_end_matches('/').to_string();
         if seen.insert(key) {
             out.push(c);
         }
@@ -153,12 +120,12 @@ pub fn find_duplicate_asset(assets_dir: &Path, candidate_path: &Path) -> Option<
         if !p.is_file() || p == candidate_path {
             continue;
         }
-        if let Some(h) = sha256_file(&p) {
-            if h == target_hash {
-                return p
-                    .file_name()
-                    .map(|n| format!("assets/{}", n.to_string_lossy()));
-            }
+        if let Some(h) = sha256_file(&p)
+            && h == target_hash
+        {
+            return p
+                .file_name()
+                .map(|n| format!("assets/{}", n.to_string_lossy()));
         }
     }
     None

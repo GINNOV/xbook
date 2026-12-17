@@ -1,5 +1,4 @@
 use crate::debug_log::log_debug;
-use crate::fetch::{download_binary, http_client};
 use crate::model::RunState;
 use anyhow::{Context, Result};
 use std::fs;
@@ -19,16 +18,19 @@ pub struct OcrResult {
 pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
     fs::create_dir_all(&state.assets_dir)?;
 
-    let dest: PathBuf = if state.input.starts_with("http://") || state.input.starts_with("https://") {
-        let client = http_client()?;
+    let dest: PathBuf = if state.input.starts_with("http://") || state.input.starts_with("https://")
+    {
         let ext = guess_ext(&state.input);
         let target = state.assets_dir.join(format!("input_image.{}", ext));
-        let bytes = download_binary(&client, &state.input, &target, 20_000_000)?;
+        let bytes = state.browser.image(&state.input, &target)?;
         log_debug(
             state,
             "Stage 1: Ingest",
             "Downloaded direct image bookmark",
-            format!("Saved `{}` -> `assets/input_image.{}` ({} bytes)", state.input, ext, bytes),
+            format!(
+                "Saved `{}` -> `assets/input_image.{}` ({} bytes)",
+                state.input, ext, bytes
+            ),
         );
         target
     } else {
@@ -36,11 +38,12 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
         if !src.is_file() {
             anyhow::bail!("local image file does not exist: {}", state.input);
         }
-        let ext = src
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("png")
-            .to_ascii_lowercase();
+        let reader = image::ImageReader::open(src)?.with_guessed_format()?;
+        let ext = reader
+            .format()
+            .context("Expected a supported image file")?
+            .extensions_str()[0];
+        reader.into_dimensions().context("Unreadable image")?;
         let target = state.assets_dir.join(format!("input_image.{}", ext));
         fs::copy(src, &target)?;
         log_debug(
@@ -52,7 +55,10 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
         target
     };
 
-    let (w, h) = image::image_dimensions(&dest).unwrap_or((0, 0));
+    let (w, h) = image::ImageReader::open(&dest)?
+        .with_guessed_format()?
+        .into_dimensions()
+        .context("Unsupported or unreadable image")?;
     let bytes = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     let fname = dest
         .file_name()
@@ -72,13 +78,6 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
     meta_md.push_str(&format!("- **Local Asset:** `assets/{}`\n", fname));
     meta_md.push_str(&format!("- **Dimensions:** {}x{} px\n", w, h));
     meta_md.push_str(&format!("- **File Size:** {} bytes\n", bytes));
-    if !state.extra_notes.is_empty() {
-        meta_md.push_str("\n## Attached Text / Context\n\n");
-        for note in &state.extra_notes {
-            meta_md.push_str(note);
-            meta_md.push_str("\n\n");
-        }
-    }
     fs::write(state.artifact_path("metadata"), meta_md)?;
 
     Ok(dest)
@@ -95,7 +94,7 @@ pub fn run_tesseract_ocr(image_path: &Path, run_dir: &Path) -> Result<OcrResult>
     // Run tesseract TSV to capture both text layout and confidence
     let out = Command::new("tesseract")
         .args([
-            &image_path.to_string_lossy(),
+            &fs::canonicalize(image_path)?.to_string_lossy(),
             "stdout",
             "--oem",
             "1",
@@ -137,11 +136,11 @@ pub fn run_tesseract_ocr(image_path: &Path, run_dir: &Path) -> Result<OcrResult>
         if conf >= 30.0 {
             conf_sum += conf;
             word_count += 1;
-            if let Some((last_key, words)) = lines_map.last_mut() {
-                if *last_key == key {
-                    words.push(word.to_string());
-                    continue;
-                }
+            if let Some((last_key, words)) = lines_map.last_mut()
+                && *last_key == key
+            {
+                words.push(word.to_string());
+                continue;
             }
             lines_map.push((key, vec![word.to_string()]));
         }
@@ -169,7 +168,7 @@ pub fn run_tesseract_ocr(image_path: &Path, run_dir: &Path) -> Result<OcrResult>
     })
 }
 
-fn guess_ext(url: &str) -> &'static str {
+pub fn guess_ext(url: &str) -> &'static str {
     let lower = url.to_ascii_lowercase();
     let path = lower.split('?').next().unwrap_or(&lower);
     if path.ends_with(".png") || lower.contains("format=png") {

@@ -34,7 +34,10 @@ pub fn flush_debug_file(state: &RunState) -> Result<()> {
         state.budget.max_chars_per_resource
     ));
     if !state.extra_urls.is_empty() {
-        out.push_str(&format!("- **Extra URLs:** {}\n", state.extra_urls.join(", ")));
+        out.push_str(&format!(
+            "- **Extra URLs:** {}\n",
+            state.extra_urls.join(", ")
+        ));
     }
     out.push('\n');
 
