@@ -81,6 +81,34 @@ The controller waits up to 650 ms for cancellation before terminating its
 child. An in-flight browser call may still complete. Only a matching
 cancellation event confirms that the browser round stopped.
 
+### Replay destination and primary-content checks (issue #88)
+
+Use Node 24 or newer and the repository npm dependencies. From `proto1/`
+run the following commands. The first prints the revision of both the CLI
+and its fixtures. The tests use disposable files, synthetic DNS and browser
+responses, and no accounts or models.
+
+```sh
+git rev-parse HEAD
+node --test tests/adapters.test.mjs
+```
+
+1. Check the first replay. Video `12345678901` yields “Create a branch.”
+   X status `1` yields “Root post” and the README yields “Install the project
+   with npm ci.” All three use the same space and only `p1`.
+2. Check the access, ownership and missing-content cases. Login or consent
+   stops capture. A missing root, ambiguous article or navigation-only page
+   yields a gap. Neither outcome publishes evidence for that operation.
+3. Check the media replay. A verified CDN redirect yields the original
+   response bytes once. A blocked intermediate hop never receives a request.
+
+Document navigation requires a public DNS result and a verifiable browser
+response for each hop. The browser resolves its own connection separately.
+This checks capture destinations, not every subresource loaded by a site.
+A changed article path, missing network evidence or unreadable primary
+section can prevent capture. Comments alone cannot replace a missing video.
+The workflow suite separately verifies that a gated primary leaves no new note.
+
 ### Probe browser controls after EOF (issue #86)
 
 Use stable Rust and Node 24 or newer in `proto1/`. The CLI and synthetic

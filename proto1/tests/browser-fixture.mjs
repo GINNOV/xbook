@@ -1,11 +1,7 @@
 // Run the actual Ego Lite script against synthetic DOMs without any network.
+import { navigationFixture } from "./navigation-fixture.mjs";
 import { JSDOM } from "jsdom";
-import {
-  appendFileSync,
-  readFileSync,
-  copyFileSync,
-  existsSync,
-} from "node:fs";
+import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const source = process.env.BENCHMARK
@@ -45,7 +41,7 @@ function post(author, id, body) {
     author +
     "/status/" +
     id +
-    '">Today</a>' +
+    '"><time>Today</time></a>' +
     '<div class="whitespace-pre-wrap" lang="en">' +
     body +
     "</div></article>"
@@ -125,18 +121,22 @@ function installPlayer(window) {
 let current;
 let stalledSeek;
 const page = {
-  async goto(url) {
+  async render(url) {
     log(url);
-    current = process.env.GATED ? "https://x.com/login" : url;
+    current = url;
     let html;
     if (url === "https://images.example.org/sample.png") {
+      globalThis.location = new URL(url);
       globalThis.document = {
+        title: "",
+        querySelector: () => null,
         contentType: "image/png",
         images: [{ naturalWidth: 1, naturalHeight: 1 }],
       };
       return;
     }
-    if (source?.pages && Object.hasOwn(source.pages, url)) {
+    if (process.env.GATED) html = '<input type="password">';
+    else if (source?.pages && Object.hasOwn(source.pages, url)) {
       html = `<div id="readme"><article>${source.pages[url]}</article></div>`;
     } else if (source?.posts && url.includes("x.com/")) {
       html =
@@ -204,11 +204,9 @@ const page = {
       location: window.location,
     });
   },
-  fetch(url, { saveAs }) {
-    assert.equal(url, current);
-    log("browser fetch " + url);
-    copyFileSync("sample.png", saveAs);
-    return { ok: true };
+  bytes() {
+    log("browser response " + current);
+    return readFileSync("sample.png");
   },
   url: () => current,
   snapshot: () => "",
@@ -239,6 +237,7 @@ const page = {
     }
   },
 };
+navigationFixture(page);
 globalThis.createTaskSpace = (name) => {
   timing("browserStartup", performance.now());
   log("create " + name);

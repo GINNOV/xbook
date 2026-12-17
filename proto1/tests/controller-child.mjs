@@ -50,21 +50,26 @@ if (tool === "tesseract") {
       await sleep(350);
     }
     log("reuse " + name);
+    const { navigationFixture } = await import("./navigation-fixture.mjs");
     return {
       ownership: mode === "takeover" ? "agentDelegatedToUser" : "agent",
       tabs: () => [
         { label: "p1", openedBy: mode === "reader" ? "unknown" : "agent" },
       ],
       finish: () => log("finish " + name),
-      page: () => ({
-        evaluate() {},
-        url: () => request.url,
-        async waitForFunction(fn, arg, { timeout }) {
-          log("wait");
-          await sleep(timeout);
-          throw Error("timeout");
-        },
-      }),
+      page: () => {
+        const page = {
+          evaluate() {},
+          url: () => request.url,
+          async waitForFunction(fn, arg, { timeout }) {
+            log("wait");
+            await sleep(timeout);
+            throw Error("timeout");
+          },
+        };
+        navigationFixture(page);
+        return page;
+      },
     };
   };
   if (!request) {
