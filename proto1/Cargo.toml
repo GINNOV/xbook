@@ -8,6 +8,7 @@ description = "Throwaway prototype: bookmark (YouTube/X/Image) to grounded Obsid
 ab_glyph = "0.2"
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
+getrandom = "0.4"
 image = "0.25"
 imageproc = "0.25"
 regex = "1"
