@@ -96,7 +96,11 @@ impl Exchange {
             "id":self.id, "dir":self.dir, "name":name, "create":create,
             "url":url, "action":action
         });
-        format!("const request = {request};\n{}", super::SCRIPT)
+        format!(
+            "const request = {request};\n{}\n{}",
+            super::OWNERSHIP,
+            super::SCRIPT
+        )
     }
 
     pub fn send(&mut self, command: Control) -> Result<()> {

@@ -43,7 +43,7 @@ fn video_id(state: &RunState) -> Result<String> {
 pub fn ingest_youtube(state: &mut RunState) -> Result<YouTubeIngestSummary> {
     let id = video_id(state)?;
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let video: Video = state.browser.read(
+    let video: Video = state.jobs.read(
         &state.run_dir,
         &url,
         json!({"type":"youtube","id":id,"limit":state.budget.max_comments}),
@@ -69,7 +69,7 @@ pub fn ingest_youtube(state: &mut RunState) -> Result<YouTubeIngestSummary> {
     }
     if let Some(thumb) = video.thumbnail {
         let path = state.assets_dir.join("thumbnail.jpg");
-        match state.browser.image(&thumb, &path) {
+        match state.jobs.image(&thumb, &path) {
             Ok(_) => meta.push_str("- Video thumbnail: assets/thumbnail.jpg\n"),
             Err(e) => log_debug(state, "Ego Lite", "Thumbnail unavailable", e.to_string()),
         }
@@ -164,7 +164,7 @@ fn save_evidence(
 pub fn extract_youtube_frame(state: &mut RunState, seconds: u64, path: &Path) -> Result<()> {
     let id = video_id(state)?;
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let _: bool = state.browser.read(
+    let _: bool = state.jobs.read(
         &state.run_dir,
         &url,
         json!({"type":"frame","id":id,"seconds":seconds,"duration":state.duration_sec,"path":std::path::absolute(path)?}),

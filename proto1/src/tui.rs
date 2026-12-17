@@ -16,6 +16,7 @@ const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
 pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Result<()> {
+    crate::supervisor::listen();
     let mut default_backend = crate::ai::detect_default_backend();
     let mut default_budget = crate::model::BudgetConfig::default();
 
@@ -25,10 +26,9 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
         print!("\n{BOLD}›{RESET} ");
         io::stdout().flush()?;
 
-        let mut line = String::new();
-        if io::stdin().read_line(&mut line)? == 0 {
+        let Some(line) = crate::supervisor::line() else {
             break;
-        }
+        };
         let cmd = line.trim();
         let cmd = if cmd.is_empty() {
             match state.as_ref() {
@@ -121,6 +121,15 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                             );
                         }
                     }
+                }
+            }
+            "resume" => {
+                if let Some(st) = state.as_mut()
+                    && let Err(e) = crate::pipeline::resume(st, &mut |s| {
+                        render_frame(Some(s), s.backend, &s.budget)
+                    })
+                {
+                    st.last_message = e.to_string();
                 }
             }
             "r" => {
@@ -279,8 +288,7 @@ fn view_file_modal(path: &Path) -> Result<()> {
 fn prompt_line(prompt: &str) -> Result<String> {
     print!("{BOLD}{}{RESET}", prompt);
     io::stdout().flush()?;
-    let mut s = String::new();
-    io::stdin().read_line(&mut s)?;
+    let s = crate::supervisor::line().unwrap_or_default();
     Ok(s.trim().to_string())
 }
 
