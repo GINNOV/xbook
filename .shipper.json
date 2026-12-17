@@ -1,0 +1,17 @@
+{
+  "board": {
+    "kind": "user",
+    "owner": "GINNOV",
+    "number": 14
+  },
+  "schema_version": 1,
+  "verification_branch": "verification-1",
+  "lanes": {
+    "backlog": "Todo",
+    "active": "In Progress",
+    "ready": "Ready",
+    "review": "In review",
+    "done": "Done"
+  },
+  "workflow_version": "1.22.2"
+}
