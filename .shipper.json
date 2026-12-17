@@ -12,5 +12,6 @@
     "ready": "Ready",
     "review": "In review",
     "done": "Done"
-  }
+  },
+  "workflow_version": "1.22.2"
 }
