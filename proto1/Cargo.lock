@@ -1105,6 +1105,7 @@ dependencies = [
  "ab_glyph",
  "anyhow",
  "chrono",
+ "getrandom 0.4.4",
  "image",
  "imageproc",
  "regex",

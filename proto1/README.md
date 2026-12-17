@@ -47,3 +47,24 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 ## Verify locally
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
+
+### Inspect the v1 record fixture
+
+With stable Rust and Cargo, run this from `proto1/` at the revision under review.
+The fixture is part of that revision. It uses a temporary directory, synthetic
+images and a stub model description. It needs no browser, accounts or AI CLI.
+
+```sh
+cargo test --locked inspect_v1 -- --nocapture --test-threads=1
+```
+
+1. Compare the three image records. `original.png` and `renamed.png` share a
+   64-character SHA-256 ID. Replacing the PNG under the same name changes it.
+2. Find the YouTube source. Its two aliases (`youtu.be` and `youtube.com/watch`)
+   share video ID `abcd1234_-0`.
+3. Compare the two drafts. The lesson ID, run ID and transcript hash stay the
+   same. The revision IDs and generated hashes differ. Each claim points to the
+   original timed evidence. Fresh runs of the fixture generate new IDs.
+
+This fixture exercises the in-memory contract. The launcher still uses its
+existing run folders and does not write record files.
