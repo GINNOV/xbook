@@ -1,8 +1,24 @@
 // Run the actual Ego Lite script against synthetic DOMs without any network.
 import { JSDOM } from "jsdom";
-import { appendFileSync, readFileSync, copyFileSync } from "node:fs";
+import {
+  appendFileSync,
+  readFileSync,
+  copyFileSync,
+  existsSync,
+} from "node:fs";
 import assert from "node:assert/strict";
 
+const source = process.env.BENCHMARK
+  ? JSON.parse(readFileSync("source.json", "utf8"))
+  : null;
+function timing(stage, ms) {
+  if (source) appendFileSync("metrics", JSON.stringify({ stage, ms }) + "\n");
+}
+
+const ads =
+  source?.ads &&
+  (!existsSync("rounds") ||
+    !readFileSync("rounds", "utf8").includes("ad-showing"));
 const input = readFileSync(0, "utf8");
 const log = (line) => appendFileSync("rounds", line + "\n");
 function task(name) {
@@ -36,26 +52,38 @@ function post(author, id, body) {
 
 const duration = 4110;
 
+function segment(seconds, text) {
+  const clock = new Date(seconds * 1000).toISOString().slice(11, 19);
+  return `<transcript-segment-view-model><div aria-hidden="true">${clock}</div><span role="text">${text}</span></transcript-segment-view-model>`;
+}
+
 function transcript() {
+  if (source?.rows)
+    return source.rows
+      .map(({ seconds, text }) => segment(seconds, text))
+      .join("");
   const count = 581;
   // Include the Markdown heading, paragraph separators and final newline.
   const rowChars = 63_266 - "# Transcript\n\n".length - 2 * (count - 1) - 1;
   return Array.from({ length: count }, (_, i) => {
     const seconds = Math.floor((i * duration) / count);
-    const clock = new Date(seconds * 1000).toISOString().slice(11, 19);
     const width = Math.floor(rowChars / count) + Number(i < rowChars % count);
-    const text =
-      `Git lesson ${i + 1}. Create a branch, stage the changes, commit and inspect the history.`.padEnd(
-        width - `[${clock}] `.length,
-        ".",
-      );
-    return `<transcript-segment-view-model><div aria-hidden="true">${clock}</div><span role="text">${text}</span></transcript-segment-view-model>`;
+    const text = (
+      i === 0 && source?.exercise
+        ? source.exercise
+        : `Git lesson ${i + 1}. Create a branch, stage the changes, commit and inspect the history.`
+    ).padEnd(width - "[00:00:00] ".length, ".");
+    return segment(seconds, text);
   }).join("");
 }
 
 function installPlayer(window) {
   const video = window.document.querySelector("video");
   let time = 0;
+  if (ads) {
+    video.className = "ad-showing";
+    video.play = async () => {};
+  }
   video.pause = () => {};
   Object.defineProperties(video, {
     duration: { value: duration },
@@ -67,9 +95,16 @@ function installPlayer(window) {
       set(seconds) {
         time = seconds;
         log("seek " + seconds);
+        if (video.className) log("ad seek");
       },
     },
-    seeking: { get: () => time === Number(process.env.STUCK_AT) },
+    seeking: {
+      get: () =>
+        time === Number(process.env.STUCK_AT) ||
+        source?.rows?.some(
+          (row) => row.seconds === time && row.image === "stall",
+        ),
+    },
   });
   const canvas = window.HTMLCanvasElement.prototype;
   canvas.getContext = () => ({
@@ -79,7 +114,7 @@ function installPlayer(window) {
   });
   canvas.toDataURL = (type) => {
     assert.equal(type, "image/jpeg");
-    const bytes = readFileSync(time + ".jpg");
+    const bytes = readFileSync(video.className ? "ad.jpg" : time + ".jpg");
     log("captured " + time);
     return "data:image/jpeg;base64," + bytes.toString("base64");
   };
@@ -98,7 +133,16 @@ const page = {
       };
       return;
     }
-    if (url.includes("x.com/")) {
+    if (source?.pages && Object.hasOwn(source.pages, url)) {
+      html = `<div id="readme"><article>${source.pages[url]}</article></div>`;
+    } else if (source?.posts && url.includes("x.com/")) {
+      html =
+        source.posts
+          .map(([author, text], i) => post(author, i + 1, text))
+          .join("") +
+        "<h2>Discover more</h2>" +
+        post("mallory", 90, "«Recommendation»");
+    } else if (url.includes("x.com/")) {
       html =
         post("alice", 1, "Teaser") +
         post("alice", 2, "Details") +
@@ -107,11 +151,16 @@ const page = {
         "<h2>Discover more</h2>" +
         post("mallory", 5, "Recommendation");
     } else if (url.includes("youtube.com/")) {
-      const replay = process.env.FRAME_PLAN;
-      const links = replay ? ["guide", "branches", "remotes"] : ["guide"];
+      const replay = source?.replay || process.env.FRAME_PLAN;
+      const links = replay
+        ? ["guide", "branches", "remotes"]
+        : source
+          ? []
+          : ["guide"];
       html =
         '<ytd-watch-flexy video-id="12345678901"><h1 class="ytd-watch-metadata">Testing</h1>' +
         '<div id="description-inline-expander"><yt-attributed-string>' +
+        (source?.description ?? "") +
         links
           .map(
             (path, i) =>
@@ -119,7 +168,7 @@ const page = {
           )
           .join(" ") +
         "</yt-attributed-string></div>" +
-        (replay
+        (replay || source?.rows
           ? '<meta itemprop="duration" content="PT1H8M30S"><video></video>' +
             transcript()
           : '<transcript-segment-view-model><div aria-hidden="true">0:01</div><span role="text">Example</span></transcript-segment-view-model>') +
@@ -162,13 +211,29 @@ const page = {
   snapshot: () => "",
   evaluate: (fn, arg) => fn(arg),
   waitForFunction(fn, arg) {
-    if (!fn(arg)) {
+    const video = document.querySelector("video");
+    if (ads && arg?.type === "frame") {
+      const start = performance.now();
+      for (const ad of ["ad-showing", "ad-interrupting"]) {
+        video.className = ad;
+        log(ad);
+        if (fn(arg)) break;
+        video.className = "";
+      }
+      timing("adWait", performance.now() - start);
+    }
+    const start = performance.now();
+    const ready = fn(arg);
+    if (video && typeof arg === "number" && video.currentTime === arg)
+      timing("seek", performance.now() - start);
+    if (!ready) {
       if (document.querySelector("video")?.seeking) log("timeout " + arg);
       throw Error("timeout");
     }
   },
 };
 globalThis.createTaskSpace = (name) => {
+  timing("browserStartup", performance.now());
   log("create " + name);
   return task(name);
 };

@@ -84,3 +84,58 @@ The test builds the local CLI and runs its Ego Lite script against a synthetic 1
 - **Healthy player** — All five seeks succeed and five images remain, ending at 3274 seconds in the final third.
 
 Record `git rev-parse HEAD` for the fixture. On the fixture-only commit, `git diff --exit-code fb38057 HEAD -- src Cargo.toml Cargo.lock note` confirms the CLI matches the baseline. When recovery lands, keep the `baseline` trace in `tests/workflow.test.mjs` for comparison. Change the failure case to assert the recovery sequence and retained images at 408, 681, 894 and 3274 seconds while 502 remains unavailable. Keep the healthy control.
+
+### Compare the permanent benchmarks (issue #84)
+
+Use the same prerequisites as the replay above. The full Node workflow runs
+all eleven cases on every pipeline check, plus the fixed-seek controls. To
+compare two runs from `proto1/` (or save the first report before changing builds):
+
+```sh
+cargo build --locked
+node tests/benchmark.mjs > target/before.json
+node tests/benchmark.mjs > target/after.json
+node tests/compare.mjs target/before.json target/after.json
+```
+
+Keep reports outside tracked files. Check the build SHA (a dirty tree is marked),
+fixture revision, input hash and profile. Compare only matching inputs. The comparison
+prints after-minus-before times in milliseconds, model call and token changes,
+claim coverage and unresolved gaps. A timing difference alone does not fail
+a run. The historical 93.4 of 152.7 seconds is context only.
+
+- The six stage times come from CLI progress events. Component timings are
+  nested in those stages. Browser startup ends at fake task creation. Ad wait
+  and seek measure simulated readiness checks. Filtering measures the frame
+  inspection stub separately from the other model calls. OCR uses a Tesseract
+  stand-in. Zero means no measured work. This does not predict live latency.
+- Calls count text and vision requests including filtering. Token estimates
+  round each four UTF-8 bytes up to one token per request and response, excluding
+  image bytes. Limits in `tests/manifest.mjs` use observed calls and approximately
+  10% token headroom rounded up. Investigate increases before changing limits.
+  The extra recapture checking personal edits is excluded from the cost sample.
+- Each case runs the local debug binary in disposable storage. The offline
+  writer copies marked observations it actually receives. Image observations
+  are keyed by file contents. The oracle checks facts, attribution, retained
+  assets, boundaries and gaps independently of the stub review. This measures
+  evidence flow and delivery safeguards. Writing quality still needs human review.
+
+Only Git uses fixed candidate times. Other screen cues come from the supplied
+transcript. The long case injects a recovery key after 100,000 characters and
+an independent override key near the end of the first linked page. Try removing
+only the latter from the delivered sample in memory:
+
+```sh
+node tests/benchmark.mjs --omit-linked > target/missing.json
+node tests/compare.mjs target/before.json target/missing.json
+```
+
+Expect a nonzero benchmark exit and `missing:linked` under `long-sources`,
+with the Git control unchanged. No source or saved personal note is edited.
+
+Current baseline misses remain in `failures`. Depth one misses the install
+instruction, a stall loses the final diagram and claim, and the long case
+loses the transcript key, recovery screen and a restart step beyond the page
+cutoff. Missing captions and inferred speech are checked separately. Only
+listed misses are tolerated. New regressions fail. When a fix lands, remove
+its allowance and update the applicable gap expectation and fixture revision.

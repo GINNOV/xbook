@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   mkdtempSync,
   writeFileSync,
@@ -12,11 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
+import { benchmark, binary, buildCli } from "./benchmark.mjs";
+import { fixtures, replayTargets as targets } from "./manifest.mjs";
+import { score } from "./oracle.mjs";
 
-const root = join(import.meta.dirname, "..");
-const cargo = process.env.CARGO || "cargo";
-execFileSync(cargo, ["build", "--locked", "--quiet"], { cwd: root });
-const binary = join(root, "target/debug/proto1");
+buildCli();
 
 function fixture(t, maxFrames = 0) {
   const cwd = mkdtempSync(join(tmpdir(), "xbook-"));
@@ -101,7 +101,6 @@ test("one Ego Lite task reads the video, 30 comments and only the approved page"
   ]);
 });
 
-const targets = [408, 502, 681, 894, 3274];
 const pages = ["guide", "branches", "remotes"].map(
   (path) => "https://docs.example.org/" + path,
 );
@@ -273,4 +272,82 @@ test("images retain OCR and context, with browser retrieval only for URLs", (t) 
     f.read("rounds"),
     /browser fetch https:\/\/images.example.org\/sample.png/,
   );
+});
+
+test("the oracle flags unsafe deliveries, missing evidence and cost regressions", () => {
+  const announcement = fixtures().find((f) => f.id === "announcement");
+  const sample = {
+    note: "## Findings\n@alice Orchid preview opens Friday\n## Open gaps",
+    bundle: "«Orchid preview opens Friday»",
+    reviewed: true,
+    editsIntact: true,
+    assets: [],
+    embedded: [],
+    events: [],
+    visited: [],
+    allowed: [],
+    calls: 2,
+    tokens: 1300,
+  };
+  const check = (changes) =>
+    score(announcement, { ...sample, ...changes }).regressions;
+  assert.deepEqual(check({}), []);
+  for (const [changes, failure] of [
+    [{ note: "" }, "missing:launch"],
+    [{ note: sample.note + " free forever" }, "forbidden:free forever"],
+    [
+      { note: sample.note.replace("Friday", "Friday\nCosts $20") },
+      "unsupported:Costs $20",
+    ],
+    [{ bundle: sample.bundle + "\n[truncated]" }, "unexpected-gap:[truncated]"],
+    [{ reviewed: false }, "unreviewed"],
+    [
+      { visited: ["https://unapproved.example.org"] },
+      "escape:https://unapproved.example.org",
+    ],
+    [{ note: sample.note + "![[../secret]]" }, "escape:note"],
+    [{ assets: ["ad"] }, "ad-frame"],
+    [{ editsIntact: false }, "lost-edit"],
+    [{ calls: 3 }, "model-calls"],
+    [{ tokens: 2000 }, "tokens"],
+  ])
+    assert.ok(check(changes).includes(failure), failure);
+
+  const long = fixtures("new-end", "new-link").find(
+    (f) => f.id === "long-sources",
+  );
+  const page = Object.values(long.source.pages)[0];
+  assert.ok(page.indexOf(long.late.linked) > 7500);
+  assert.ok(
+    long.source.rows
+      .map((row) => row.text)
+      .join("")
+      .indexOf(long.late.transcript) > 100000,
+  );
+  const { regressions } = score(long, {
+    ...sample,
+    bundle: "Truncated at 100000\n[truncated]",
+  });
+  assert.ok(regressions.includes("missing:linked"));
+  assert.ok(regressions.includes("hidden:transcript"));
+  assert.ok(regressions.includes("hidden:page"));
+});
+
+test("permanent benchmarks discover injected facts without replay timestamps", async (t) => {
+  const report = await benchmark({ keys: ["new-end", "new-link"] });
+  assert.equal(new Set(report.cases.map((c) => c.id)).size, 11);
+  t.diagnostic(JSON.stringify(report));
+  for (const c of report.cases) assert.deepEqual(c.regressions, [], c.id);
+  for (const metric of [
+    "browserStartup",
+    "adWait",
+    "seek",
+    "filtering",
+    "ocr",
+    "model",
+  ])
+    assert.ok(
+      report.cases.some((c) => c.ms[metric] > 0),
+      metric,
+    );
 });
