@@ -321,6 +321,31 @@ impl Ledger {
         }
     }
 
+    /// One browser attempt at a time. Persist the reservation before dispatch
+    /// so a crash cannot reset the run's recovery allowance.
+    pub fn reserve_frame(&mut self, now: Duration, retry: Option<&str>) -> Result<Duration> {
+        self.tick(now)?;
+        let limits = self.profile.limits();
+        let wait = limits
+            .recovery
+            .saturating_sub(self.research.recovery)
+            .min(limits.active.saturating_sub(self.active))
+            // Leave room for setup and final checks in the 120s browser round.
+            .min(Duration::from_secs(105));
+        if let Some(target) = retry {
+            if wait.as_millis() == 0 {
+                return Err(Denied::SkipOptional);
+            }
+            self.charge(now, Research::Retry(target))?;
+        }
+        self.charge(now, Research::Recovery(wait))?;
+        Ok(wait)
+    }
+
+    pub fn settle_frame(&mut self, reserved: Duration, spent: Duration) {
+        self.research.recovery -= reserved.saturating_sub(spent);
+    }
+
     /// Independent research caps. Retry counts here apply to non-model targets only.
     pub fn charge(&mut self, now: Duration, item: Research<'_>) -> Result<()> {
         self.tick(now)?;

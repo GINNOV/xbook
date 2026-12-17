@@ -97,6 +97,25 @@ test("45-second frame wait acknowledges pause, freezes dispatch and resumes in t
   assert.equal(f.trace().match(/youtube/g).length, 1);
 });
 
+test("stop during an ad confirms cancellation and restart retains the wait charge", async (t) => {
+  const f = fixture(t);
+  const proc = f.start("pause");
+  await proc.wait("wait\n");
+  proc.send("stop");
+  assert.match(await proc.end(1), /Browser cancellation confirmed/);
+  assert.doesNotMatch(f.trace(), /finish/);
+  const recovery = () => {
+    const [, data] = JSON.parse(f.read("runs/" + id + "/.jobs.json"));
+    return JSON.parse(data).ledger.research.recovery;
+  };
+  const charged = recovery();
+  assert.ok(charged.secs > 0 || charged.nanos > 0);
+  assert.ok(charged.secs < 45);
+  await f.start("ready", ["resume", id]).end(0);
+  assert.deepEqual(recovery(), charged);
+  assert.equal(f.trace().match(/frame/g).length, 1);
+});
+
 test("stuck stop remains unconfirmed, takeover blocks resume, verified restart retains usage", async (t) => {
   const f = fixture(t);
   const proc = f.start("stuck");

@@ -193,21 +193,24 @@ partial work, path confinement and dependency changes. The storage module
 assumes one writer per private run directory. The launcher still creates
 fresh run folders. This fixture requires no browser, provider or vault.
 
-### Replay the second seek (issue #81)
+### Replay frame recovery (issues #81 and #89)
 
-Use Rust stable and Node 24 or newer. In a fresh checkout install the locked npm dependencies at the repository root with `npm ci --ignore-scripts`. From `proto1/` run the two cases separately, or use the full workflow command above.
+Use Rust stable and Node 24 or newer. In a fresh checkout install the locked npm dependencies at the repository root with `npm ci --ignore-scripts`. From `proto1/` run the following checks or use the full workflow command above.
 
 ```sh
-node --test --test-name-pattern='Git replay with second seek unavailable' tests/workflow.test.mjs
-node --test --test-name-pattern='Git replay with healthy player' tests/workflow.test.mjs
+git rev-parse HEAD
+node --test --test-name-pattern='Git replay|frame recovery' tests/workflow.test.mjs
+node --test tests/controller.test.mjs
 ```
 
 The test builds the local CLI and runs its Ego Lite script against a synthetic 1:08:30 player. It checks 581 segments and 63,266 characters in the saved transcript Markdown, 30 comments and three linked pages. A stub planner supplies 06:48, 08:22, 11:21, 14:54 and 54:34 with a five-frame budget. This isolates capture from timestamp discovery. Each case prints ordered events in seconds and retained filenames before removing its temporary directory. Existing runs are untouched.
 
-- **Second seek unavailable** — On `fb38057`, 408 succeeds and 502 times out. Only `frame_01_408s.jpg` remains. There are no later seeks. This injected timeout does not establish what caused the historical failure.
-- **Healthy player** — All five seeks succeed and five images remain, ending at 3274 seconds in the final third.
+- **Second seek unavailable** — Deep tries 502 three times. The visuals report records the gap at 08:22. Expect unchanged image bytes at 408, 681, 894 and 3274 seconds. The original `fb38057` trace stays in `baseline` for comparison. That run stopped after 502 and kept only `frame_01_408s.jpg`. The injected stall does not identify the historical cause.
+- **Healthy player** — All five seeks succeed on their first attempt.
+- **Ad and seek checks** — The simulated clock advances in steps of at most 250 ms. Expect one native skip each at 500 and 1000 ms, then one at 1500 ms during a mid-roll. The advertiser link stays untouched. Only the content frame survives. A buffer that advances for 15 seconds succeeds. Four 45-second waits exhaust Deep recovery and the next healthy target still succeeds.
+- **Interruption** — Takeover during the retry at 45:00 stops capture before 54:34. The controller checks confirm that stopping an ad wait keeps usage on restart. Resume repeats the interrupted stage after checking ownership and previously committed evidence.
 
-Record `git rev-parse HEAD` for the fixture. On the fixture-only commit, `git diff --exit-code fb38057 HEAD -- src Cargo.toml Cargo.lock note` confirms the CLI matches the baseline. When recovery lands, keep the `baseline` trace in `tests/workflow.test.mjs` for comparison. Change the failure case to assert the recovery sequence and retained images at 408, 681, 894 and 3274 seconds while 502 remains unavailable. Keep the healthy control.
+A continuous ad sequence has up to 45 seconds per attempt. A seek stalls after 10 seconds without progress. The run's active and recovery balances can shorten these waits. Only stalled seeks and ad timeouts qualify for retry. Unknown duration, changed identity or undecoded frames cannot supply an image. An unrecognized skip control is left alone. All player cases use synthetic DOMs and stub models.
 
 ### Compare the permanent benchmarks (issue #84)
 
@@ -257,8 +260,10 @@ node tests/compare.mjs target/before.json target/missing.json
 Expect a nonzero benchmark exit and `missing:linked` under `long-sources`,
 with the Git control unchanged. No source or saved personal note is edited.
 
-Current baseline misses remain in `failures`. Depth one misses the install
-instruction, a stall loses the final diagram and claim, and the long case
+With `evidence-2`, the ad-and-stall case requires the final diagram and claim.
+The second inspection brings that case to five calls and about 3,130 estimated
+tokens, with a 3,500-token limit. Depth one still misses the install
+instruction and the long case
 loses the transcript key, recovery screen and a restart step beyond the page
 cutoff. Missing captions and inferred speech are checked separately. Only
 listed misses are tolerated. New regressions fail. When a fix lands, remove

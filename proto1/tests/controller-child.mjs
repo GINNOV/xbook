@@ -59,13 +59,13 @@ if (tool === "tesseract") {
       finish: () => log("finish " + name),
       page: () => {
         const page = {
-          evaluate() {},
-          url: () => request.url,
-          async waitForFunction(fn, arg, { timeout }) {
-            log("wait");
-            await sleep(timeout);
-            throw Error("timeout");
+          evaluate(fn, arg) {
+            if (arg?.seconds !== undefined) {
+              log("wait");
+              return { status: "ad" };
+            }
           },
+          url: () => request.url,
         };
         navigationFixture(page);
         return page;

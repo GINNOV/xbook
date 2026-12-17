@@ -188,10 +188,23 @@ async function replay(t, stuckAt) {
 
 test("Git replay with second seek unavailable", async (t) => {
   const { events, files, visuals } = await replay(t, 502);
-  assert.deepEqual({ events, files }, baseline);
+  assert.deepEqual(events, [
+    ...baseline.events,
+    "seek 502",
+    "timeout 502",
+    "seek 502",
+    "timeout 502",
+    ...targets.slice(2).flatMap((s) => ["seek " + s, "captured " + s]),
+  ]);
+  assert.deepEqual(files, [
+    ...baseline.files,
+    "frame_03_681s.jpg",
+    "frame_04_894s.jpg",
+    "frame_05_3274s.jpg",
+  ]);
   assert.match(
     visuals,
-    /\[08:22\]` extraction failed: Ego Lite: Video seek timed out/,
+    /\[08:22\]` extraction failed: Video seek timed out after 3 attempts/,
   );
 });
 
@@ -209,6 +222,90 @@ test("Git replay with healthy player", async (t) => {
     "frame_05_3274s.jpg",
   ]);
   assert.doesNotMatch(visuals, /extraction failed/);
+});
+
+async function player(t, mode, times = [2700]) {
+  const f = fixture(t, times.length);
+  for (const seconds of times)
+    await sharp({
+      create: { width: 16, height: 9, channels: 3, background: "blue" },
+    })
+      .jpeg()
+      .toFile(join(f.cwd, seconds + ".jpg"));
+  const result = f.run(
+    "https://youtu.be/12345678901",
+    {
+      PLAYER: mode,
+      FRAME_PLAN: JSON.stringify({
+        frames: times.map((timestamp_sec) => ({
+          timestamp_sec,
+          reason: "demo",
+        })),
+      }),
+    },
+    ["--max-links", "0"],
+  );
+  const trace = f.read("rounds");
+  t.diagnostic(
+    trace
+      .split("\n")
+      .filter((line) => !/^(create|reuse|finish|https)/.test(line))
+      .join(" "),
+  );
+  const dir = "runs/yt_12345678901/";
+  const files = readdirSync(join(f.cwd, dir, "assets"));
+  const stopped = ["takeover", "gate"].includes(mode);
+  assert.equal(result.status, stopped ? 1 : 0, result.stderr + trace);
+  if (stopped) {
+    assert.doesNotMatch(trace, /finish|captured/);
+    assert.deepEqual(files, []);
+  }
+  return {
+    trace,
+    files,
+    debug: stopped ? "" : f.read(dir + "yt_12345678901_debug.md"),
+  };
+}
+
+test("frame recovery handles paused consecutive ads and a mid-roll without clicking advertiser links", async (t) => {
+  const { trace, files } = await player(t, "ads");
+  assert.doesNotMatch(trace, /advertiser|ad seek/);
+  assert.match(trace, /ad-showing\nplay/);
+  assert.deepEqual(trace.match(/skip .+/g), [
+    "skip 1 at 500",
+    "skip 2 at 1000",
+    "skip 3 at 1500",
+  ]);
+  assert.match(trace, /seek 2700\nad-showing[\s\S]*seek 2700\ncaptured 2700/);
+  assert.deepEqual(files, ["frame_01_2700s.jpg"]);
+});
+
+test("frame recovery allows advancing buffers beyond ten seconds", async (t) => {
+  const { debug, files } = await player(t, "buffer");
+  assert.match(debug, /Captured, recovery 15000ms/);
+  assert.deepEqual(files, ["frame_01_2700s.jpg"]);
+});
+
+test("frame recovery still probes healthy targets after four 45-second waits exhaust Deep", async (t) => {
+  const { trace, files } = await player(t, "long-ad", [408, 502, 681]);
+  assert.equal(trace.match(/ad limit/g)?.length, 4);
+  assert.equal(trace.match(/ad-showing/g)?.length, 4);
+  assert.deepEqual(files, ["frame_03_681s.jpg"]);
+});
+
+test("frame recovery halts on takeover during a stalled 45-minute target retry", async (t) => {
+  const { trace } = await player(t, "takeover", [2700, 3274]);
+  assert.match(trace, /timeout 2700[\s\S]*seek 2700\ntakeover\n$/);
+  assert.doesNotMatch(trace, /3274/);
+});
+
+test("frame recovery hands off access gates and rejects stale time, wrong identity and changed duration", async (t) => {
+  assert.match((await player(t, "gate")).trace, /hand off/);
+  for (const mode of ["stale", "identity", "duration"]) {
+    const { trace, files } = await player(t, mode);
+    assert.deepEqual(files, []);
+    assert.equal(trace.match(/seek 2700/g)?.length, mode === "stale" ? 3 : 1);
+  }
 });
 
 test("X keeps follow-ups separate, excludes recommendations and preserves earlier captures", (t) => {

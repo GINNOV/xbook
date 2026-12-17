@@ -1,6 +1,7 @@
 //! Private runtime state for the legacy six-stage launcher. Only committed
 //! files enter the next attempt. Browser and model exchange files never do.
-use super::Supervisor;
+use super::{Supervisor, budget};
+use crate::budget::Denied;
 use crate::checkpoint::publish;
 use crate::model::{
     RunState,
@@ -11,6 +12,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 type Files = BTreeMap<PathBuf, ContentHash>;
 const HEAD: &str = ".resume.json";
@@ -133,4 +135,30 @@ pub fn attempt<T>(
         }
     }
     Ok(value)
+}
+
+impl Supervisor {
+    pub fn reserve_frame(&mut self, retry: Option<&str>) -> Result<Option<Duration>> {
+        self.gate()?;
+        let now = self.now();
+        match self
+            .progress
+            .as_mut()
+            .unwrap()
+            .ledger
+            .reserve_frame(now, retry)
+        {
+            Err(Denied::SkipOptional) => Ok(None),
+            result => budget(result).map(Some),
+        }
+    }
+
+    pub fn settle_frame(&mut self, reserved: Duration, spent: Duration) -> Result<()> {
+        self.progress
+            .as_mut()
+            .unwrap()
+            .ledger
+            .settle_frame(reserved, spent);
+        self.persist()
+    }
 }
