@@ -28,11 +28,11 @@ All remote navigation and retrieval run in a single background Ego Lite task spa
 
 | Input | Evidence |
 | --- | --- |
-| YouTube | Metadata, expanded creator description, timestamped transcript when available, and up to 30 top-level comments in the default display order. Up to four candidate timestamps are selected for real frames. A source thumbnail can identify the video when no frame is suitable. |
+| YouTube | Metadata, expanded creator description, timestamped transcript when available, and up to 30 top-level comments in the default display order. The profile and any lower caps limit candidate timestamps and vision requests separately. A source thumbnail can identify the video when no frame is suitable. |
 | X | The requested status, visible thread context, author follow-ups, replies and attached media. The extractor stops at a recommendation boundary, access gate or scroll limit. Use `--extra-url` to include another known X post. |
 | Image | Original asset, attached text from `--note`, OCR, visible details and optional callouts on a copy. Local files require no browser unless a related link is selected. |
 
-The planner can select up to three links from the collected candidates. It never follows links found on those pages. Use `--max-links 0` to stay on the original source. Public pages may expose only part of a conversation or omit captions. Access restrictions, skipped links, visual decisions and review results are recorded in the run folder.
+The planner can select up to three links in Quick or eight in Deep and Comprehensive. It never follows links found on those pages. Use `--max-links 0` to stay on the original source. Public pages may expose only part of a conversation or omit captions. Access restrictions, skipped links, visual decisions and review results are recorded in the run folder.
 
 ## Read the result
 
@@ -47,6 +47,46 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 ## Verify locally
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
+
+### Test the launcher and progress (issue #90)
+
+Use stable Rust and Node 24 or newer. Install the locked npm dependencies at
+the repository root with `npm ci --ignore-scripts`. From `proto1/`, run
+
+```sh
+git rev-parse HEAD
+node --test tests/launcher.test.mjs
+```
+
+The SHA identifies both the CLI and the disposable fixture. Its private PATH
+contains only stand-ins. It uses no browser, account or model.
+
+1. The fixture pastes a URL with the title “Git tutorial”. Expect Deep and a
+   reason. It selects Comprehensive, preserves caps of zero links, two comments
+   and zero frame candidates, then opens the note and log.
+2. Check the stage and direct launch cases. Expect all three profiles, the
+   Deep fallback, saved limits and no link requests when the link cap is zero.
+3. During a simulated 45-second wait, expect each command to receive feedback
+   within 250 ms, before the delayed worker confirms cancellation. Inspection
+   shows the Branches chapter, 00:20 target, 18.25 s observed time and buffering.
+   After pause, resume and stop, the saved transcript survives. Restart should
+   report four attempts across runs of the stage, two captures, two inspections,
+   one distinct retained frame and zero embeds.
+
+For normal use paste a bookmark, choose a goal with `g` or override with `p`,
+then press Enter. The direct equivalents are `--goal "triage"` and
+`--profile quick`. Auto uses goal, visible URL or filename hints and previous
+local bookmark metadata. It falls back to Deep without a network preview.
+Use `l`, `c` and `f` to lower the link, comment and frame candidate caps.
+Blank clears a cap. A run keeps its profile across checkpoints.
+
+While busy, type `pause`, `inspect`, `resume` or `stop` and press Enter. Inspect
+shows the latest observations and published evidence, including while paused.
+Chapter names come from timestamped description lines. Unknown player data
+stays unknown. The plan is the latest sample, attempts include repeated seeks,
+and retained and embedded counts refer only to published video frames.
+A repeat input gets a new folder. Use `resume <folder>` at the menu to verify
+an earlier checkpoint instead. Image input labels identify paths or URLs only.
 
 ### Check pause, stop and restart (issue #87)
 
@@ -284,11 +324,12 @@ cargo test --locked inspect_quick_ledger -- --nocapture --test-threads=1
    The remaining part and review finish with three total calls, 60,001 tokens
    and one image. Missing usage keeps the estimate and missing prices stay unknown.
 
-The profile limits below belong to the ledger API. The launcher retains its
-original selection flags. Its controller saves the Deep ledger for active time
+The table lists ledger ceilings. The launcher applies the comment, page and
+candidate caps, follows links one level deep and saves the selected ledger for active time
 and estimated model calls, tokens and images across interruptions. Estimates
 use one input token per four bytes rounded up and 4,096 output tokens per call.
-The ledger also holds 50,000 input and 2,048 output tokens for review.
+The review hold is 10,000 input tokens in Quick or 50,000 in the other profiles,
+plus 2,048 output tokens.
 
 | Allowance | Quick | Deep | Comprehensive |
 | --- | ---: | ---: | ---: |

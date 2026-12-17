@@ -28,12 +28,23 @@ struct Envelope {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
     Running {},
-    Heartbeat {},
-    Paused { command: usize },
-    Saved { value: Value },
+    Heartbeat {
+        player: Option<crate::supervisor::dashboard::Player>,
+    },
+    Paused {
+        command: usize,
+    },
+    Saved {
+        value: Value,
+    },
     Completed {},
-    Failed { error: String, stopped: bool },
-    Cancelled { command: usize },
+    Failed {
+        error: String,
+        stopped: bool,
+    },
+    Cancelled {
+        command: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -140,7 +151,7 @@ impl Exchange {
         );
         match &message.event {
             Event::Running {} if self.phase == Phase::Starting => self.phase = Phase::Running,
-            Event::Heartbeat {} if matches!(self.phase, Phase::Running | Phase::Paused) => {}
+            Event::Heartbeat { .. } if matches!(self.phase, Phase::Running | Phase::Paused) => {}
             Event::Paused { command: 1 }
                 if matches!(self.phase, Phase::Running | Phase::Saved)
                     && self.commands.first() == Some(&Control::Pause) =>

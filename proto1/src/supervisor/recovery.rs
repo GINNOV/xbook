@@ -74,7 +74,7 @@ pub fn checkpoint(state: &mut RunState) -> Result<()> {
     )
 }
 
-pub fn restore(root: &Path) -> Result<RunState> {
+fn read_checkpoint(root: &Path) -> Result<(RunId, RunState, Files)> {
     ensure!(root.symlink_metadata()?.is_dir(), "Invalid run directory");
     let (_, run, mut state, expected): (V1, RunId, RunState, Files) = load(&root.join(HEAD))?;
     relocate(&mut state, root);
@@ -82,8 +82,21 @@ pub fn restore(root: &Path) -> Result<RunState> {
         (state.kind, state.link_id.clone()) == crate::model::classify_input(&state.input),
         "Source changed"
     );
+    Ok((run, state, expected))
+}
+
+// Recommendations may use previous local metadata without resuming or
+// contacting any provider. Only restore verifies files and opens the ledger.
+pub fn previous(state: &RunState) -> Option<RunState> {
+    let dir = state.previous_runs().next()?;
+    let (_, saved, _) = read_checkpoint(&dir).ok()?;
+    (saved.link_id == state.link_id && saved.kind == state.kind).then_some(saved)
+}
+
+pub fn restore(root: &Path) -> Result<RunState> {
+    let (run, mut state, expected) = read_checkpoint(root)?;
     ensure!(!state.artifact_path("note").exists(), "Already complete");
-    state.jobs = Supervisor::open(root, Some(run))?;
+    state.jobs = Supervisor::open(root, Some(run), state.budget.profile)?;
     ensure!(
         files(&state)? == expected,
         "Evidence changed. Original preserved"

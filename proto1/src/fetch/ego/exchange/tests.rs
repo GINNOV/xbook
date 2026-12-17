@@ -98,7 +98,10 @@ fn interrupt(exchange: &mut Exchange, child: Child) -> Result<()> {
     assert!(child.stdin.is_none());
     let deadline = Instant::now() + Duration::from_secs(10);
     assert!(matches!(event(exchange, deadline)?, Event::Running {}));
-    assert!(matches!(event(exchange, deadline)?, Event::Heartbeat {}));
+    assert!(matches!(
+        event(exchange, deadline)?,
+        Event::Heartbeat { .. }
+    ));
     thread::sleep(Duration::from_millis(50));
     for command in [Control::Pause, Control::Stop] {
         let start = Instant::now();
@@ -106,7 +109,7 @@ fn interrupt(exchange: &mut Exchange, child: Child) -> Result<()> {
         loop {
             let response = event(exchange, start + Duration::from_secs(1))?;
             match (command, response) {
-                (_, Event::Heartbeat {}) => continue,
+                (_, Event::Heartbeat { .. }) => continue,
                 (Control::Pause, Event::Paused { command: 1 })
                 | (Control::Stop, Event::Cancelled { command: 2 }) => break,
                 (_, other) => anyhow::bail!("Unexpected response: {other:?}"),

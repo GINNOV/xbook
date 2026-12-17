@@ -44,7 +44,11 @@ impl Round {
         self.failure.is_some() || self.completed || self.cancelled
     }
 
-    pub fn poll(&mut self, cancel: Cancel) -> Result<()> {
+    pub fn poll(
+        &mut self,
+        cancel: Cancel,
+        observation: &mut Option<crate::supervisor::dashboard::Player>,
+    ) -> Result<()> {
         if self.terminal() {
             return Ok(());
         }
@@ -75,7 +79,10 @@ impl Round {
                 Event::Completed {} => self.completed = true,
                 Event::Failed { error, stopped } => self.failure = Some((error, stopped)),
                 Event::Cancelled { .. } => self.cancelled = true,
-                Event::Running {} | Event::Heartbeat {} => {}
+                Event::Heartbeat {
+                    player: Some(player),
+                } => *observation = Some(player),
+                Event::Running {} | Event::Heartbeat { .. } => {}
             }
         }
         Ok(())
@@ -152,6 +159,11 @@ impl Supervisor {
             action["path"] = json!(exchange.media());
         }
         let create = !self.progress().space;
+        if action["type"] == "frame"
+            && let Some(seconds) = action["seconds"].as_u64()
+        {
+            self.target(seconds);
+        }
         let script = exchange.script(&self.space_name(), create, url, action);
         let mut round = Round::new(exchange);
         if create {

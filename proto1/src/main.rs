@@ -8,6 +8,7 @@ mod debug_log;
 mod fetch;
 mod model;
 mod pipeline;
+mod profile;
 mod supervisor;
 mod tui;
 
@@ -32,17 +33,12 @@ fn main() -> Result<()> {
         }
         "run" => run_cli_mode(&args[1..], &runs_root),
         "resume" => {
-            let name = args
-                .get(1)
-                .filter(|s| {
-                    !s.is_empty()
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                })
-                .ok_or_else(|| anyhow::anyhow!("Expected a run folder name"))?;
+            let name = args.get(1).map_or("", String::as_str);
             supervisor::listen();
-            let mut state = supervisor::recovery::restore(&runs_root.join(name))?;
-            pipeline::continue_run(&mut state, &mut |s| println!("  -> {}", s.last_message))?;
+            let mut state = restore(&runs_root, name)?;
+            profile::Options::default().describe(&state);
+            tui::identity(&state);
+            pipeline::continue_run(&mut state, &mut tui::progress)?;
             println!("Obsidian note: {}", state.artifact_path("note").display());
             Ok(())
         }
@@ -70,12 +66,23 @@ fn main() -> Result<()> {
     }
 }
 
+fn restore(root: &Path, name: &str) -> Result<RunState> {
+    anyhow::ensure!(
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
+        "Expected a run folder name"
+    );
+    supervisor::recovery::restore(&root.join(name))
+}
+
 fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
     if std::io::stdin().is_terminal() {
         supervisor::listen();
     }
     let mut backend = ai::detect_default_backend();
-    let mut budget = BudgetConfig::default();
+    let mut options = profile::Options::default();
     let mut extra_urls: Vec<String> = Vec::new();
     let mut extra_notes: Vec<String> = Vec::new();
     let mut input: Option<String> = None;
@@ -92,9 +99,11 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
                 backend = AiBackend::from_str_loose(value()?)
                     .ok_or_else(|| anyhow::anyhow!("Choose codex, claude or gemini"))?
             }
-            "--max-links" => budget.max_links = value()?.parse::<usize>()?.min(5),
-            "--max-comments" => budget.max_comments = value()?.parse::<usize>()?.min(30),
-            "--max-frames" => budget.max_frames = value()?.parse::<usize>()?.min(6),
+            "--profile" => options.profile = profile::parse(value()?)?,
+            "--goal" => options.goal = value()?.clone(),
+            "--max-links" => options.links = Some(value()?.parse()?),
+            "--max-comments" => options.comments = Some(value()?.parse()?),
+            "--max-frames" => options.frames = Some(value()?.parse()?),
             "--extra-url" => extra_urls.push(value()?.clone()),
             "--note" => extra_notes.push(value()?.clone()),
             "--help" | "-h" => {
@@ -111,7 +120,8 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
         anyhow::bail!("missing bookmark URL or image path");
     };
 
-    let mut state = RunState::new(&target, runs_root, backend, budget);
+    let mut state = RunState::new(&target, runs_root, backend, BudgetConfig::default());
+    options.apply(&mut state);
     state.extra_urls = extra_urls;
     state.extra_notes = extra_notes;
 
@@ -121,11 +131,14 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
         state.kind.as_str(),
         state.backend.as_str()
     );
+    options.describe(&state);
+    tui::identity(&state);
     println!("Run folder · {}\n", state.run_dir.display());
 
-    pipeline::run_all_stages(&mut state, &mut |s| {
-        println!("  -> {}", s.last_message);
-    })?;
+    if let Err(error) = pipeline::run_all_stages(&mut state, &mut tui::progress) {
+        tui::identity(&state);
+        return Err(error);
+    }
 
     println!("\nDone!");
     println!("  Obsidian note: {}", state.artifact_path("note").display());
@@ -158,13 +171,20 @@ USAGE:
   cargo run -- run [OPTIONS] <URL_OR_PATH>      Run all 6 stages non-interactively
   cargo run -- resume <RUN_FOLDER_NAME>         Verify and resume an interrupted run
 
-While running, type pause or stop and press Enter. Type resume after pause.
+While running, type pause, inspect, resume or stop and press Enter.
+Resume retries the interrupted stage after checkpoint verification.
+Profile ceilings (links / comments / frame candidates / vision images)
+  Quick 3/10/8/4     Deep 8/30/40/20     Comprehensive 8/30/100/40
+Frames are a sample. Only one level of links is followed.
 OPTIONS:
   --control                         Read control lines from piped stdin
   --backend <claude|codex|gemini>   Local AI CLI backend (default: auto-detected)
-  --max-links <N>                   Follow 0–5 links, one level deep (default 3)
-  --max-comments <N>                Read 0–30 comments (default 30)
-  --max-frames <N>                  Select 0–6 video frames (default 4)
+  --profile <NAME>                  quick, deep, comprehensive or auto (default)
+  --goal <TEXT>                     Guide auto selection, e.g. triage or tutorial
+                                    Uncertain sources default to Deep
+  --max-links <N>                   Lower the link cap (0 disables link following)
+  --max-comments <N>                Lower the comment cap (0 allowed)
+  --max-frames <N>                  Lower the frame candidate cap (0 allowed)
   --extra-url <URL>                 Optional extra X thread/reply URL (repeatable)
   --note <TEXT>                     Optional attached text context (repeatable)"#
     );

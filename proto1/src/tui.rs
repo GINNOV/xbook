@@ -15,13 +15,51 @@ const RED: &str = "\x1b[31m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
+pub fn identity(state: &RunState) {
+    let name = state.run_dir.file_name().unwrap().to_string_lossy();
+    let label = if state.kind == crate::model::LinkKind::Image {
+        "Input label"
+    } else {
+        "Source"
+    };
+    println!("{label} {} · run {name}", state.link_id);
+    if state.run_dir.join(".resume.json").is_file() && !state.artifact_path("note").is_file() {
+        println!("Checkpoint · resume {name}");
+    } else if name != state.link_id {
+        println!("Repeat input · prior folders kept");
+        for dir in state.previous_runs() {
+            let previous = dir.file_name().unwrap().to_string_lossy();
+            if dir.join(".resume.json").is_file()
+                && !dir.join(format!("{}_note.md", state.link_id)).is_file()
+            {
+                println!("Previous checkpoint · resume {previous}");
+                break;
+            }
+        }
+    }
+}
+
+pub fn progress(state: &RunState) {
+    println!("  -> {}", state.last_message.replace(char::is_control, " "));
+    if !state
+        .stages
+        .iter()
+        .any(|(_, status)| matches!(status, crate::model::StageStatus::Running))
+    {
+        state.jobs.show();
+    }
+}
+
 pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Result<()> {
     crate::supervisor::listen();
     let mut default_backend = crate::ai::detect_default_backend();
-    let mut default_budget = crate::model::BudgetConfig::default();
+    let mut options = crate::profile::Options::default();
+    if let Some(st) = &mut state {
+        options.apply(st);
+    }
 
     loop {
-        render_frame(state.as_ref(), default_backend, &default_budget);
+        render_frame(state.as_ref(), default_backend, &options);
 
         print!("\n{BOLD}›{RESET} ");
         io::stdout().flush()?;
@@ -40,37 +78,33 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
             cmd
         };
 
-        // Allow pasting a URL or file path directly at the prompt!
-        if cmd.starts_with("http://")
-            || cmd.starts_with("https://")
-            || cmd.starts_with('/')
-            || cmd.starts_with("~/")
-            || Path::new(cmd).is_file()
-        {
-            let expanded = expand_tilde(cmd);
-            state = Some(RunState::new(
-                &expanded,
+        let input = match cmd {
+            "u" | "url" => prompt_line("Paste YouTube URL, X URL, or image URL/path: ")?,
+            s if s.starts_with("http://")
+                || s.starts_with("https://")
+                || s.starts_with('/')
+                || s.starts_with("~/")
+                || Path::new(s).is_file() =>
+            {
+                s.into()
+            }
+            _ => String::new(),
+        };
+        if !input.is_empty() {
+            let mut next = RunState::new(
+                &expand_tilde(&input),
                 runs_root,
                 default_backend,
-                default_budget.clone(),
-            ));
+                Default::default(),
+            );
+            options.apply(&mut next);
+            state = Some(next);
             continue;
         }
 
         match cmd {
             "q" | "quit" | "exit" => break,
-            "u" | "url" => {
-                let raw = prompt_line("Paste YouTube URL, X URL, or image URL/path: ")?;
-                if !raw.is_empty() {
-                    let expanded = expand_tilde(&raw);
-                    state = Some(RunState::new(
-                        &expanded,
-                        runs_root,
-                        default_backend,
-                        default_budget.clone(),
-                    ));
-                }
-            }
+            "u" | "url" => continue,
             "b" => {
                 default_backend = default_backend.next();
                 if let Some(st) = state.as_mut() {
@@ -79,26 +113,53 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                         format!("Switched AI backend to `{}`.", default_backend.as_str());
                 }
             }
-            "l" => {
-                let v = prompt_line("Max depth-1 links to pursue (0-5): ")?;
-                if let Ok(n) = v.parse::<usize>() {
-                    default_budget.max_links = n.min(5);
-                    if let Some(st) = state.as_mut() {
-                        st.budget.max_links = default_budget.max_links;
-                        st.last_message =
-                            format!("Updated max_links = {}.", default_budget.max_links);
+            "l" | "f" | "c" | "g" | "p" | "profile" => {
+                let profile_change = matches!(cmd, "p" | "profile" | "g");
+                if let Some(st) = &mut state
+                    && profile_change
+                    && st.run_dir.exists()
+                {
+                    st.last_message =
+                        "Profile locked for this run. Paste again to start fresh.".into();
+                    continue;
+                }
+                match cmd {
+                    "g" => {
+                        options.goal =
+                            prompt_line("Goal (triage, tutorial, dense demonstration or blank): ")?
+                    }
+                    "p" | "profile" => {
+                        let name = prompt_line("Profile (quick, deep, comprehensive or auto): ")?;
+                        if let Ok(choice) = crate::profile::parse(&name) {
+                            options.profile = choice;
+                        } else {
+                            if let Some(st) = &mut state {
+                                st.last_message = "Unknown profile. Kept current selection.".into();
+                            }
+                            continue;
+                        }
+                    }
+                    _ => {
+                        let (name, cap) = match cmd {
+                            "l" => ("links", &mut options.links),
+                            "f" => ("frame candidates", &mut options.frames),
+                            _ => ("comments", &mut options.comments),
+                        };
+                        let value = prompt_line(&format!(
+                            "Max {name} (0 allowed, blank for profile limit): "
+                        ))?;
+                        if value.is_empty() {
+                            *cap = None;
+                        } else if let Ok(n) = value.parse() {
+                            *cap = Some(n);
+                        } else {
+                            continue;
+                        }
                     }
                 }
-            }
-            "f" => {
-                let v = prompt_line("Max YouTube frames to extract (0-6): ")?;
-                if let Ok(n) = v.parse::<usize>() {
-                    default_budget.max_frames = n.min(6);
-                    if let Some(st) = state.as_mut() {
-                        st.budget.max_frames = default_budget.max_frames;
-                        st.last_message =
-                            format!("Updated max_frames = {}.", default_budget.max_frames);
-                    }
+                if let Some(st) = &mut state {
+                    options.apply(st);
+                    st.last_message = "Press Enter to run with these settings.".into();
                 }
             }
             "x" => {
@@ -123,31 +184,42 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                     }
                 }
             }
-            "resume" => {
-                if let Some(st) = state.as_mut()
-                    && let Err(e) = crate::pipeline::resume(st, &mut |s| {
-                        render_frame(Some(s), s.backend, &s.budget)
-                    })
+            s if s.starts_with("resume ") => {
+                let name = s["resume ".len()..].trim();
+                if state
+                    .as_ref()
+                    .is_none_or(|st| st.run_dir != runs_root.join(name))
+                {
+                    match crate::restore(runs_root, name) {
+                        Ok(mut saved) => {
+                            default_backend = saved.backend;
+                            options.links = Some(saved.budget.max_links);
+                            options.comments = Some(saved.budget.max_comments);
+                            options.frames = Some(saved.budget.max_frames);
+                            if let Err(e) = crate::pipeline::continue_run(&mut saved, &mut progress)
+                            {
+                                saved.last_message = e.to_string();
+                            }
+                            state = Some(saved);
+                        }
+                        Err(e) => {
+                            let _ = prompt_line(&format!("{e}. Press Enter to return."))?;
+                        }
+                    }
+                } else if let Some(st) = &mut state
+                    && let Err(e) = crate::pipeline::resume(st, &mut progress)
                 {
                     st.last_message = e.to_string();
                 }
             }
-            "r" => {
-                if let Some(st) = state.as_mut()
-                    && let Err(e) = run_all_stages(st, &mut |s| {
-                        render_frame(Some(s), s.backend, &s.budget);
-                    })
-                {
-                    st.last_message = e.to_string();
-                }
-            }
-            "1" | "2" | "3" | "4" | "5" | "6" => {
-                if let Some(st) = state.as_mut() {
-                    let idx: usize = cmd.parse().unwrap_or(1) - 1;
-                    let stage = StageId::ALL[idx];
-                    if let Err(e) = run_stage(st, stage, &mut |s| {
-                        render_frame(Some(s), s.backend, &s.budget);
-                    }) {
+            "r" | "resume" | "1" | "2" | "3" | "4" | "5" | "6" => {
+                if let Some(st) = &mut state {
+                    let result = match cmd {
+                        "resume" => crate::pipeline::resume(st, &mut progress),
+                        "r" => run_all_stages(st, &mut progress),
+                        _ => run_stage(st, StageId::ALL[cmd.parse::<usize>()? - 1], &mut progress),
+                    };
+                    if let Err(e) = result {
                         st.last_message = e.to_string();
                     }
                 }
@@ -201,18 +273,15 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
 fn render_frame(
     state: Option<&RunState>,
     backend: crate::model::AiBackend,
-    budget: &crate::model::BudgetConfig,
+    options: &crate::profile::Options,
 ) {
     print!("{CLEAR}");
     println!("{BOLD}{CYAN}XBook{RESET}  Bookmark to Obsidian");
-    println!(
-        "{DIM}Ego Lite  ·  {}  ·  {} links  ·  {} comments  ·  {} frames{RESET}\n",
-        backend.as_str(),
-        budget.max_links,
-        budget.max_comments,
-        budget.max_frames
-    );
+    println!("{DIM}Ego Lite  ·  {}{RESET}", backend.as_str());
     if let Some(st) = state {
+        identity(st);
+        options.describe(st);
+        st.jobs.show();
         println!(
             "{BOLD}{}{RESET}",
             crate::fetch::truncate_str(st.title.as_deref().unwrap_or(&st.input), 76)
@@ -234,14 +303,17 @@ fn render_frame(
                 stage.number(),
                 status.symbol(),
                 stage.label(),
-                crate::fetch::truncate_str(status.detail(), 50)
+                crate::fetch::truncate_str(status.detail(), 50).replace(char::is_control, " ")
             );
         }
         if st.artifact_path("note").is_file() {
             println!("\n{GREEN}Note ready{RESET} · Press Enter to read it");
             println!("{DIM}{}{RESET}", st.artifact_path("note").display());
         } else {
-            println!("\n{}", crate::fetch::truncate_str(&st.last_message, 200));
+            println!(
+                "\n{}",
+                crate::fetch::truncate_str(&st.last_message, 200).replace(char::is_control, " ")
+            );
         }
         println!(
             "\n{BOLD}r{RESET} run   {BOLD}1–6{RESET} step   {BOLD}x{RESET} add context   {BOLD}v{RESET} evidence   {BOLD}d{RESET} debug   {BOLD}o{RESET} folder"
@@ -250,7 +322,11 @@ fn render_frame(
         println!("{BOLD}Paste a YouTube or X link, an image URL, or a local image path.{RESET}");
         println!("{DIM}Review the source, then press Enter to create your note.{RESET}\n");
     }
-    println!("{DIM}u new bookmark   b model   l links   f frames   q quit{RESET}");
+    println!(
+        "{DIM}u new bookmark   b model   p profile   g goal   l links   c comments   f frames   q quit{RESET}"
+    );
+    println!("Enter accepts · resume <folder> verifies a checkpoint");
+    println!("During work: pause · inspect · resume · stop (press Enter)");
     let _ = io::stdout().flush();
 }
 
