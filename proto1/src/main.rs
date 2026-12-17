@@ -2,6 +2,7 @@
 
 mod ai;
 mod annotate;
+mod budget;
 mod checkpoint;
 mod debug_log;
 mod fetch;
