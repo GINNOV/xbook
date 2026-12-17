@@ -47,3 +47,19 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 ## Verify locally
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
+
+### Replay the second seek (issue #81)
+
+Use Rust stable and Node 24 or newer. In a fresh checkout install the locked npm dependencies at the repository root with `npm ci --ignore-scripts`. From `proto1/` run the two cases separately, or use the full workflow command above.
+
+```sh
+node --test --test-name-pattern='Git replay with second seek unavailable' tests/workflow.test.mjs
+node --test --test-name-pattern='Git replay with healthy player' tests/workflow.test.mjs
+```
+
+The test builds the local CLI and runs its Ego Lite script against a synthetic 1:08:30 player. It checks 581 segments and 63,266 characters in the saved transcript Markdown, 30 comments and three linked pages. A stub planner supplies 06:48, 08:22, 11:21, 14:54 and 54:34 with a five-frame budget. This isolates capture from timestamp discovery. Each case prints ordered events in seconds and retained filenames before removing its temporary directory. Existing runs are untouched.
+
+- **Second seek unavailable** — On `fb38057`, 408 succeeds and 502 times out. Only `frame_01_408s.jpg` remains. There are no later seeks. This injected timeout does not establish what caused the historical failure.
+- **Healthy player** — All five seeks succeed and five images remain, ending at 3274 seconds in the final third.
+
+Record `git rev-parse HEAD` for the fixture. On the fixture-only commit, `git diff --exit-code fb38057 HEAD -- src Cargo.toml Cargo.lock note` confirms the CLI matches the baseline. When recovery lands, keep the `baseline` trace in `tests/workflow.test.mjs` for comparison. Change the failure case to assert the recovery sequence and retained images at 408, 681, 894 and 3274 seconds while 502 remains unavailable. Keep the healthy control.
