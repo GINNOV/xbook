@@ -73,6 +73,7 @@ pub struct Progress {
 #[derive(Debug, Default)]
 pub struct Supervisor {
     progress: Option<Progress>,
+    restored: recovery::Files,
     // Never carry answers across runs or serialize them in a checkpoint.
     answers: std::collections::HashMap<String, String>,
     live: dashboard::Dashboard,
@@ -97,9 +98,18 @@ impl Supervisor {
         lock.try_lock().context("Run already active")?;
         let path = root.join(".jobs.json");
         let progress = if let Some(run) = resume {
-            let mut p: Progress = recovery::load(&path)?;
+            let mut p: Progress = recovery::load(&path).context("Invalid usage checkpoint")?;
             ensure!(p.ledger.profile() == profile, "Checkpoint profile changed");
             ensure!(p.run == run, "Checkpoint run changed");
+            ensure!(
+                p.operation >= p.ledger.attempts().len() as u64
+                    && p.models
+                        .iter()
+                        .all(|m| matches!(m.cache, Cache::Hit) == m.ticket.is_none())
+                    && p.ledger
+                        .valid_usage(p.models.iter().filter_map(|m| m.ticket)),
+                "Inconsistent saved usage or model charges"
+            );
             let pending = p
                 .ledger
                 .pending()
@@ -250,7 +260,10 @@ impl Supervisor {
 
     pub fn dispatch(&mut self) -> Result<u64> {
         self.gate()?;
-        self.progress.as_mut().unwrap().operation += 1;
+        let operation = &mut self.progress.as_mut().unwrap().operation;
+        *operation = operation
+            .checked_add(1)
+            .context("Operation limit reached")?;
         if let Err(e) = self.persist() {
             self.cancel = Cancel::Halt;
             return Err(e);

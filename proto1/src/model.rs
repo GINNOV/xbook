@@ -250,6 +250,8 @@ pub struct DebugEntry {
 pub struct RunState {
     #[serde(skip)]
     pub jobs: crate::supervisor::Supervisor,
+    #[serde(default)]
+    pub committed_operation: u64,
     pub input: String,
     pub link_id: String,
     pub kind: LinkKind,
@@ -308,6 +310,7 @@ impl RunState {
 
         Self {
             jobs: Default::default(),
+            committed_operation: 0,
             input: trimmed,
             link_id,
             kind,

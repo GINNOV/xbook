@@ -3,11 +3,12 @@
 use super::{Supervisor, budget};
 use crate::budget::Denied;
 use crate::checkpoint::publish;
+use crate::fetch::ego::{Space, SpaceAction};
 use crate::model::{
-    RunState,
+    RunState, StageId, StageStatus,
     v1::{ContentHash, RunId, V1},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs;
@@ -26,8 +27,12 @@ pub(super) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
 }
 
 pub(super) fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    decode(&checkpoint_bytes(path)?)
+}
+
+fn checkpoint_bytes(path: &Path) -> Result<Vec<u8>> {
     ensure!(path.symlink_metadata()?.is_file(), "Invalid checkpoint");
-    decode(&fs::read(path)?)
+    Ok(fs::read(path)?)
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
@@ -78,6 +83,7 @@ fn relocate(state: &mut RunState, root: &Path) {
 
 pub fn checkpoint(state: &mut RunState) -> Result<()> {
     state.jobs.persist()?;
+    state.committed_operation = state.jobs.progress().operation;
     save(
         &state.run_dir.join(HEAD),
         &(V1, state.jobs.progress().run, &*state, files(state)?),
@@ -86,7 +92,11 @@ pub fn checkpoint(state: &mut RunState) -> Result<()> {
 
 pub(crate) fn read_checkpoint(root: &Path) -> Result<(RunId, RunState, Files)> {
     ensure!(root.symlink_metadata()?.is_dir(), "Invalid run directory");
-    let (_, run, mut state, expected): (V1, RunId, RunState, Files) = load(&root.join(HEAD))?;
+    decode_checkpoint(root, &checkpoint_bytes(&root.join(HEAD))?)
+}
+
+fn decode_checkpoint(root: &Path, bytes: &[u8]) -> Result<(RunId, RunState, Files)> {
+    let (_, run, mut state, expected): (V1, RunId, RunState, Files) = decode(bytes)?;
     relocate(&mut state, root);
     ensure!(
         (state.kind, state.link_id.clone()) == crate::model::classify_input(&state.input),
@@ -103,20 +113,133 @@ pub fn previous(state: &RunState) -> Option<RunState> {
     (saved.link_id == state.link_id && saved.kind == state.kind).then_some(saved)
 }
 
+fn validate_resume(state: &RunState) -> Result<StageId> {
+    let name = state
+        .run_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let suffix = name.strip_prefix(&state.link_id);
+    ensure!(
+        suffix == Some("")
+            || suffix
+                .and_then(|s| s.strip_prefix('-'))
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| n >= 2),
+        "Source does not match run folder"
+    );
+    ensure!(
+        state.stages.iter().map(|(id, _)| *id).eq(StageId::ALL),
+        "Invalid checkpoint stages"
+    );
+    let next = StageId::ALL
+        .into_iter()
+        .find(|id| {
+            !matches!(
+                state.stage_status(*id),
+                StageStatus::Done(_) | StageStatus::Skipped(_)
+            )
+        })
+        .context("No unfinished stage")?;
+    ensure!(
+        state.jobs.progress().operation >= state.committed_operation,
+        "Saved usage predates this checkpoint"
+    );
+    if state.reuse.is_none()
+        && crate::fetch::ego::public_url(&state.input)
+        && matches!(state.stage_status(StageId::Ingest), StageStatus::Done(_))
+        && next != StageId::Synthesize
+    {
+        ensure!(state.jobs.progress().space, "Missing saved browser binding");
+    }
+    let limits = state.budget.profile.limits();
+    ensure!(
+        state.budget.max_links <= limits.pages as usize
+            && state.budget.max_comments <= limits.comments as usize
+            && state.budget.max_frames <= limits.candidates as usize
+            && (24576..=65536).contains(&state.budget.analysis_bytes),
+        "Invalid checkpoint limits"
+    );
+    let outline = state.artifact_path("outline");
+    if outline.try_exists()? {
+        let saved: crate::evidence::Outline = serde_json::from_slice(&fs::read(outline)?)?;
+        let source = crate::evidence::source_id(state)?;
+        for segment in saved.segments {
+            let capture = &segment.evidence.fields().capture;
+            ensure!(
+                capture.source_id == source
+                    && (capture.run_id == state.jobs.progress().run
+                        || state
+                            .reuse
+                            .as_ref()
+                            .is_some_and(|r| r.captures.contains(&capture.run_id))),
+                "Checkpoint evidence belongs to another run or source"
+            );
+        }
+    } else {
+        ensure!(
+            !matches!(state.stage_status(StageId::PlanLinks), StageStatus::Done(_)),
+            "Missing completed analysis"
+        );
+    }
+    Ok(next)
+}
+
 pub fn restore(root: &Path) -> Result<RunState> {
-    let (run, mut state, expected) = read_checkpoint(root)?;
+    let head = root.join(HEAD);
+    ensure!(root.symlink_metadata()?.is_dir(), "Invalid run directory");
+    let original = checkpoint_bytes(&head).context("Cannot read checkpoint")?;
+    let (run, mut state, expected) = decode_checkpoint(root, &original)
+        .map_err(|error| anyhow::anyhow!("Invalid checkpoint: {error}"))?;
     ensure!(!state.artifact_path("note").exists(), "Already complete");
     state.jobs = Supervisor::open(root, Some(run), state.budget.profile)?;
-    ensure!(
-        files(&state)? == expected,
-        "Evidence changed. Original preserved"
-    );
-    state.jobs.persist()?;
-    state.jobs.verify_space(root, false)?;
+    let recheck = |state: &RunState| -> Result<()> {
+        ensure!(
+            checkpoint_bytes(&head)? == original,
+            "Checkpoint changed during recovery"
+        );
+        ensure!(
+            files(state)? == expected,
+            "Evidence changed. Original preserved"
+        );
+        Ok(())
+    };
+    recheck(&state)?;
+    let next = validate_resume(&state)?;
+    let usage = state.jobs.ledger().usage();
     eprintln!(
-        "Verified checkpoint. Charged model calls = {}",
-        state.jobs.progress().ledger.usage().calls
+        "Verified checkpoint. Charged model calls = {} · {} tokens · {} images · {} artifacts",
+        usage.calls,
+        usage.tokens,
+        usage.images,
+        expected.len()
     );
+    if state.jobs.verify_space(root, SpaceAction::Check)? == Space::Missing {
+        let charges = checkpoint_bytes(&state.jobs.path)?;
+        let wait = std::time::Instant::now();
+        let answer = crate::tui::prompt_line(&format!(
+            "Ego Lite space missing for {}. Resume Stage {} ({}) with the remaining {:?} budget. Type replace to create a background space, or Enter to stay stopped: ",
+            state.link_id,
+            next.number(),
+            next.label(),
+            state.budget.profile
+        ))?;
+        ensure!(
+            answer == "replace",
+            "Recovery declined. Checkpoint retained"
+        );
+        // Human decision time is outside the active run budget.
+        *state.jobs.clock.as_mut().unwrap() += wait.elapsed();
+        recheck(&state)?;
+        ensure!(
+            checkpoint_bytes(&state.jobs.path)? == charges,
+            "Usage changed during recovery"
+        );
+        state.jobs.verify_space(root, SpaceAction::Replace)?;
+    }
+    recheck(&state)?;
+    state.jobs.restored = expected;
+    state.jobs.persist()?;
     Ok(state)
 }
 
@@ -152,6 +275,20 @@ pub fn attempt<T>(
     state.jobs.gate()?;
     for (path, hash) in after {
         if before.get(&path) != Some(&hash) {
+            // Later stages extend the outline and coverage in place. Keep the
+            // verified version once, by digest, before publishing its successor.
+            if let Some(old) = state.jobs.restored.get(&path)
+                && before.get(&path) == Some(old)
+            {
+                let saved = root.join(format!(".verified-{}", old.as_str()));
+                if !saved.try_exists()? {
+                    publish(&saved, &fs::read(root.join(&path))?)?;
+                }
+                ensure!(
+                    ContentHash::of(&checkpoint_bytes(&saved)?) == *old,
+                    "Saved evidence changed"
+                );
+            }
             fs::rename(scratch.0.join(&path), root.join(path))?;
         }
     }
@@ -235,7 +372,6 @@ pub(crate) fn reuse(
     captured: chrono::DateTime<chrono::Utc>,
     retry: bool,
 ) -> Result<()> {
-    use crate::model::{StageId, StageStatus};
     let (id, mut state, files) = verified(root)?;
     let draft: crate::drafting::LessonDraft = serde_json::from_slice(&fs::read(
         state.artifact_path("draft").with_extension("json"),
