@@ -49,6 +49,37 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Review a disposable lesson (issue #99)
+
+Use stable Rust with Cargo from `proto1/`. The `review-1` fixture and review
+API share the printed Git revision. The test uses a synthetic page, a PNG,
+a stub region reader and a stub educational reviewer. It needs no account,
+browser, live model or Inbox.
+
+```sh
+git rev-parse HEAD
+KEEP_REVIEW=1 cargo test --locked review::tests::disposable_lesson -- --exact --nocapture
+```
+
+Open the printed folder. Each case keeps `claims.json` and
+`x_99_quality_review.md` together. Omit `KEEP_REVIEW=1` to discard the files.
+
+1. In `missing-setup`, the cited steps pass factual review. Teachability
+   blocks the lesson and calls for repository setup.
+2. With setup restored, `altered-command` substitutes `git add .` for
+   `git add -- hello.txt`. The `invented-image` case uses an unknown path.
+   Expect unsupported claims and withheld delivery in both cases.
+3. The restored `complete` lesson is reviewed. An unavailable reviewer or
+   a hidden gap blocks delivery. Only `optional-gap` qualifies for
+   `ReviewedWithDisclosures`. The report names the missing keyboard shortcut.
+
+Run `cargo test --locked review::` for the other tampering and review cases.
+This exercises the review API in isolation. The fixture uses one exact
+claim per line, literal captions read from the cited crop, and separate
+`Gap: ` lines for plan-approved optional omissions. Unverified paraphrases
+are withheld. Automated assessment grants no human approval. Synthesis,
+assembly and publication are separate steps.
+
 ### Check linked research (issue #97)
 
 Use stable Rust and Node 24 or newer. Install dependencies with

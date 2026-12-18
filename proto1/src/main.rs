@@ -11,6 +11,7 @@ mod fetch;
 mod model;
 mod pipeline;
 mod profile;
+mod review;
 mod sampling;
 mod supervisor;
 mod tui;
