@@ -4,6 +4,15 @@ Paste one X post, YouTube video, image URL or local image. XBook gathers the evi
 
 ## Start here
 
+First configure an **existing** XBook folder. From `proto1/`, use
+`cargo run --locked -- setup --xbook-root "/absolute/path/Vault/Shared/XBook" --vault-prefix "Shared/XBook"`
+with your own physical path and the portion relative to your vault. Setup
+creates only `Configuration/preferences.json` in XBook and preserves existing
+preferences. The machine-local pointer and private runs live in
+`$HOME/.xbook`, or set `XBOOK_CONFIG_DIR` to an existing private directory
+outside the vault. See [the offline fixture](#test-root-selection-issue-101)
+to try this without touching personal settings.
+
 From the repository root, run `./proto1/note`. Paste a link, press Enter to load it, then press Enter again to create your note. Press Enter once more to read it. Use `d` for the capture log or `o` for the folder in Finder.
 
 To skip the prompts, pass the bookmark directly.
@@ -36,7 +45,7 @@ Quick allows three external pages at depth one. Deep and Comprehensive allow eig
 
 ## Read the result
 
-Copy the **whole run folder** under `proto1/runs/` into your Obsidian vault. Open the file ending in `_note.md`. Keep `assets/` beside it so embeds work. A repeated capture gets a new numbered folder and leaves previous results intact.
+Use the local run folder printed by the CLI. Keep private checkpoints and debug history out of sync. Open the file ending in `_note.md`. Keep `assets/` beside it so embeds work. A repeated capture gets a new numbered folder and leaves previous results intact.
 
 - `<link_id>_note.md` contains a summary, short sections, inline sources and links to the evidence.
 - `<link_id>_debug.md` records what ran, what was skipped and why. The detailed link choices and visual manifest live in `_plan.md` and `_visuals.md`.
@@ -59,6 +68,60 @@ the research and debug log without a final note.
 ## Verify locally
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
+
+### Test root selection (issue #101)
+
+Use stable Rust on macOS, Git and Node 24 or newer. Install dependencies
+with `npm ci --ignore-scripts` at the repository root. From `proto1/`, run
+`node --test tests/destination.test.mjs`. Expect five passing `root-1` cases.
+They use a disposable vault, a different working directory, synthetic
+images and model stubs. The tests reject wrong roots, replaced parents,
+links and inaccessible settings, then interrupt OCR and resume after
+restoring the mount. Run `cargo test --locked destination` for the
+mid-write swap and simulated macOS dataless flag.
+
+To inspect the files yourself, run this in a subshell from `proto1/`.
+Only the fixture creates the example vault.
+
+```sh
+cargo build --locked
+(
+  set -eu
+  unset XBOOK_ROOT
+  cli="$PWD/target/debug/proto1"
+  temp=$(mktemp -d)
+  trap 'rm -rf "$temp"' EXIT
+  base=$(cd "$temp" && pwd -P)
+  export XBOOK_CONFIG_DIR="$base/machine"
+  prefix="Shared team/Lezioni 📚/XBook"
+  root="$base/Vault/$prefix"
+  mkdir -p "$root" "$XBOOK_CONFIG_DIR" "$base/other"
+  "$cli" setup --xbook-root "$root" --vault-prefix "$prefix"
+  cd "$base/other"
+  echo '{"profile":"quick","learning":{"examples":"worked examples"}}' > input.json
+  "$cli" configure --settings input.json
+  "$cli" check-root
+  cat "$root/Configuration/preferences.json"
+  mv "$base/Vault" "$base/offline"
+  if "$cli" check-root; then exit 1; fi
+  test ! -e "$base/Vault"
+  mv "$base/offline" "$base/Vault"
+  "$cli" check-root
+)
+```
+
+Expect the configured prefix and Quick profile, a suspension naming the
+missing root, then the same profile again. The CLI checks `--xbook-root`,
+then `XBOOK_ROOT`, then the saved path. An override must match the pinned
+physical directory and parent identities. Restore the original directory
+and hydrate the files before resuming. For an intentional move or a remount
+that changes filesystem identities, use a fresh private configuration
+directory and repeat setup. Keep the old directory for its checkpoints.
+
+`configure --settings FILE` replaces preferences using the same JSON as
+`run --settings FILE`, including optional `profile`, `default`, `roles` and
+`learning`. Use only non-sensitive text. Credential fields are rejected.
+Run flags apply once. Publishing into Inbox is a later step.
 
 ### Test reviewed lesson assembly (issue #100)
 
@@ -366,7 +429,7 @@ node --test tests/controller.test.mjs
 
 In a terminal, type `pause`, `resume` or `stop` and press Enter. For scripted
 input use `run --control`. To restart after stop, use
-`cargo run --locked -- resume <run-folder-name>` from `proto1/` with the folder name under `runs/`.
+`cargo run --locked -- resume <run-folder-name>` from `proto1/` with the folder name under the machine-local `runs/` directory.
 Only resume your own trusted local runs. Keep the hidden checkpoint files
 private. They contain run settings, input context and accounting.
 Resume verifies the saved evidence and any active browser space. A missing

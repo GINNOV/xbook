@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { codexFixture } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
@@ -22,7 +23,7 @@ buildCli();
 function fixture(t, maxFrames = 0) {
   const cwd = mkdtempSync(join(tmpdir(), "xbook-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  writeFileSync(join(cwd, "Cargo.toml"), "");
+  setupRoot(cwd);
   writeFileSync(join(cwd, "ego-browser"), '#!/bin/sh\nexec node "$FIXTURE"\n', {
     mode: 0o700,
   });
@@ -71,6 +72,7 @@ esac
           encoding: "utf8",
           cwd,
           env: {
+            ...localConfig(cwd),
             PATH: cwd + ":" + process.env.PATH,
             FIXTURE: join(import.meta.dirname, "browser-fixture.mjs"),
             ...env,

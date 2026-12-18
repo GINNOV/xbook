@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { modelScript } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
@@ -28,7 +29,7 @@ function fixture(t) {
   const read = (name) =>
     existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
   const set = (mode) => writeFileSync(file("mode"), mode);
-  writeFileSync(file("Cargo.toml"), "");
+  setupRoot(cwd);
   for (const tool of ["ego-browser", "codex", "tesseract"]) {
     writeFileSync(
       file(tool),
@@ -44,6 +45,7 @@ function fixture(t) {
       cwd,
       timeout: 15000,
       env: {
+        ...localConfig(cwd),
         PATH: cwd,
         NODE: process.execPath,
         FIXTURE: join(import.meta.dirname, "controller-child.mjs"),

@@ -21,21 +21,30 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub fn run_all_stages(state: &mut RunState, progress: &mut dyn FnMut(&RunState)) -> Result<()> {
-    drive(state, &StageId::ALL, false, progress)
+pub fn run_all_stages(
+    state: &mut RunState,
+    destination: &crate::Destination,
+    progress: &mut dyn FnMut(&RunState),
+) -> Result<()> {
+    drive(state, &StageId::ALL, false, destination, progress)
 }
 
 pub fn run_stage(
     state: &mut RunState,
     stage: StageId,
+    destination: &crate::Destination,
     progress: &mut dyn FnMut(&RunState),
 ) -> Result<()> {
-    drive(state, &[stage], false, progress)
+    drive(state, &[stage], false, destination, progress)
 }
 
-pub fn resume(state: &mut RunState, progress: &mut dyn FnMut(&RunState)) -> Result<()> {
+pub fn resume(
+    state: &mut RunState,
+    destination: &crate::Destination,
+    progress: &mut dyn FnMut(&RunState),
+) -> Result<()> {
     reopen(state)?;
-    continue_run(state, progress)
+    continue_run(state, destination, progress)
 }
 
 fn reopen(state: &mut RunState) -> Result<()> {
@@ -46,14 +55,19 @@ fn reopen(state: &mut RunState) -> Result<()> {
     Ok(())
 }
 
-pub fn continue_run(state: &mut RunState, progress: &mut dyn FnMut(&RunState)) -> Result<()> {
-    drive(state, &StageId::ALL, true, progress)
+pub fn continue_run(
+    state: &mut RunState,
+    destination: &crate::Destination,
+    progress: &mut dyn FnMut(&RunState),
+) -> Result<()> {
+    drive(state, &StageId::ALL, true, destination, progress)
 }
 
 fn drive(
     state: &mut RunState,
     stages: &[StageId],
     resume: bool,
+    destination: &crate::Destination,
     progress: &mut dyn FnMut(&RunState),
 ) -> Result<()> {
     if !resume && stages.first() == Some(&StageId::Ingest) {
@@ -73,7 +87,7 @@ fn drive(
             next.extra_urls = state.extra_urls.clone();
             *state = next;
         }
-        fs::create_dir_all(state.run_dir.parent().unwrap())?;
+        destination.check()?;
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -105,7 +119,8 @@ fn drive(
             continue;
         }
         loop {
-            let result = execute_stage(state, stage, progress);
+            destination.check()?;
+            let result = execute_stage(state, stage, destination, progress);
             if result.is_ok() {
                 if stage == StageId::Synthesize {
                     state.lesson_goal.clear();
@@ -130,6 +145,7 @@ fn drive(
 fn execute_stage(
     state: &mut RunState,
     stage: StageId,
+    destination: &crate::Destination,
     on_progress: &mut dyn FnMut(&RunState),
 ) -> Result<()> {
     state.set_stage(stage, StageStatus::Running);
@@ -151,6 +167,7 @@ fn execute_stage(
         if stage == StageId::Synthesize {
             state.jobs.verify_space(&state.run_dir, true)?;
         }
+        destination.check()?;
         Ok(status)
     });
     let elapsed = t0.elapsed().as_secs_f32();

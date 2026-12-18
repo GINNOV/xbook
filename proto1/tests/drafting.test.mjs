@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -26,7 +27,7 @@ function run(t, lines, goal = "", fault = "") {
   if (!process.env.KEEP_DRAFTS)
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const file = (name) => join(cwd, name);
-  writeFileSync(file("Cargo.toml"), "");
+  setupRoot(cwd);
   writeFileSync(
     file("source.json"),
     JSON.stringify({
@@ -66,6 +67,7 @@ function run(t, lines, goal = "", fault = "") {
       encoding: "utf8",
       timeout: 60000,
       env: {
+        ...localConfig(cwd),
         PATH: cwd,
         BENCHMARK: "1",
         NODE: process.execPath,

@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { modelScript } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
@@ -23,7 +24,7 @@ const file = (suffix) => `runs/${id}/${id}_${suffix}.md`;
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "xbook-launcher-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  writeFileSync(join(cwd, "Cargo.toml"), "");
+  setupRoot(cwd);
   for (const tool of ["ego-browser", "codex"])
     writeFileSync(
       join(cwd, tool),
@@ -39,6 +40,7 @@ function fixture(t) {
       cwd,
       timeout: 12000,
       env: {
+        ...localConfig(cwd),
         PATH: cwd,
         NODE: process.execPath,
         STUB: join(import.meta.dirname, "launcher-child.mjs"),

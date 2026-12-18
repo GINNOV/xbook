@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -36,7 +37,7 @@ function fixture(t) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const file = (name) => join(cwd, name);
   const read = (name) => readFileSync(file(name), "utf8");
-  writeFileSync(file("Cargo.toml"), "");
+  setupRoot(cwd);
   writeFileSync(file("unrelated"), "UNRELATED DATA");
   for (const tool of ["codex", "claude", "gemini"]) {
     writeFileSync(
@@ -72,7 +73,7 @@ exec "${process.execPath}" "${import.meta.dirname}/browser-fixture.mjs"\n`,
       ],
       {
         cwd,
-        env: { PATH: cwd, UNRELATED: "UNRELATED DATA" },
+        env: { ...localConfig(cwd), PATH: cwd, UNRELATED: "UNRELATED DATA" },
         encoding: "utf8",
         timeout: 30000,
       },
@@ -240,7 +241,7 @@ test("roles-1 · repeated analysis reuses only an identical route and input", as
   // Re-run analysis, switch backend and then add another source to the outline.
   const result = spawnSync(binary, ["tui", "sample.png"], {
     cwd: f.file("."),
-    env: { PATH: f.file(".") },
+    env: { ...localConfig(f.file(".")), PATH: f.file(".") },
     input: "1\n4\n4\nb\nb\n4\nb\n2\n4\nq\n",
     encoding: "utf8",
     timeout: 30000,
