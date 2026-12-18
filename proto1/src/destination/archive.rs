@@ -1,4 +1,5 @@
-//! Explicit, create-only import of a local lesson. No index outside the book.
+//! Portable draft imports and reviewed publication share the managed layout.
+mod delivery;
 mod import;
 mod lookup;
 
@@ -13,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Archive {
     source: SourceRecord,
@@ -90,6 +91,28 @@ pub fn command(destination: &Destination, command: &str, args: &[String]) -> Res
         .context("Expected UTF-8 prefix")?;
     safe_link(prefix)?;
     RelativePath::try_from(prefix.to_owned())?;
+    let run = |folder: &str| {
+        ensure!(
+            !folder.is_empty()
+                && folder
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
+            "Expected a local run folder name"
+        );
+        destination.workspace.existing(folder)
+    };
+    if matches!(command, "archive" | "publish") {
+        book.lock()?;
+    }
+    if command == "publish" {
+        let [folder, tail @ ..] = args else {
+            bail!("Expected publish RUN [LESSON_ID]")
+        };
+        ensure!(tail.len() <= 1, "Expected publish RUN [LESSON_ID]");
+        let lesson = tail.first().cloned().map(LessonId::try_from).transpose()?;
+        destination.check()?;
+        return delivery::publish(destination, &book, &run(folder)?, prefix, lesson);
+    }
     let index = lookup::Index::scan(&book)?;
     match (command, args) {
         ("archive", [folder, props, options @ ..]) => {
@@ -97,16 +120,9 @@ pub fn command(destination: &Destination, command: &str, args: &[String]) -> Res
                 options.is_empty() || matches!(options,[flag] if flag=="--history"),
                 "Expected --history"
             );
-            ensure!(
-                !folder.is_empty()
-                    && folder
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
-                "Expected a local run folder name"
-            );
-            let input = destination.workspace.existing(folder)?;
+            let input = run(folder)?;
             let spec = serde_json::from_reader(super::input(Path::new(props))?)?;
-            let draft = import::prepare(&input, spec, prefix)?;
+            let draft = import::prepare(&input, spec, prefix, None)?;
             let revision = &draft.archive.revision;
             let history = !options.is_empty();
             index.preflight(&draft, history)?;

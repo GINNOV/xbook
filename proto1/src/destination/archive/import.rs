@@ -34,7 +34,7 @@ pub(super) struct Spec {
 pub(super) struct Draft {
     pub archive: Archive,
     pub assets: BTreeMap<String, Vec<u8>>,
-    evidence: BTreeMap<String, Vec<u8>>,
+    pub evidence: BTreeMap<String, Vec<u8>>,
 }
 
 impl Draft {
@@ -230,7 +230,12 @@ fn rewrite(text: &str, links: &BTreeMap<String, String>, wiki: &Regex) -> Result
     Ok(out)
 }
 
-pub(super) fn prepare(input: &Directory, spec: Spec, prefix: &str) -> Result<Draft> {
+pub(super) fn prepare(
+    input: &Directory,
+    spec: Spec,
+    prefix: &str,
+    checked: Option<&BTreeMap<String, ContentHash>>,
+) -> Result<Draft> {
     let old = &spec.link_id;
     ensure!(
         old.bytes()
@@ -256,11 +261,15 @@ pub(super) fn prepare(input: &Directory, spec: Spec, prefix: &str) -> Result<Dra
     let mut files = BTreeMap::new();
     for &kind in KINDS {
         let name = format!("{old}_{kind}.md");
-        if input.contains(&name)? {
-            files.insert(
-                kind,
-                String::from_utf8(bytes(input, &name)?)?.replace("\r\n", "\n"),
-            );
+        if checked.map_or(input.contains(&name)?, |files| files.contains_key(&name)) {
+            let data = bytes(input, &name)?;
+            if let Some(files) = checked {
+                ensure!(
+                    ContentHash::of(&data) == files[&name],
+                    "Changed reviewed evidence: {name}"
+                );
+            }
+            files.insert(kind, String::from_utf8(data)?.replace("\r\n", "\n"));
         }
     }
     // Rebuild this list from admitted images. The legacy image_sources
@@ -324,4 +333,105 @@ pub(super) fn prepare(input: &Directory, spec: Spec, prefix: &str) -> Result<Dra
         assets,
         evidence,
     })
+}
+
+// Consume the same private checkpoint as resume, without reopening the
+// controller, charging models, or treating a loose Markdown file as approval.
+pub(super) fn reviewed(input: &Directory, prefix: &str, lesson: Option<LessonId>) -> Result<Draft> {
+    use crate::{
+        drafting::LessonDraft,
+        model::{RunState, StageStatus, v1::Verdict},
+        review::{Decision, Review},
+    };
+    let mut checkpoint = input.reader(".resume.json")?;
+    let captured_at = checkpoint.metadata()?.modified()?.into();
+    let mut raw = vec![];
+    checkpoint.read_to_end(&mut raw)?;
+    let (_, run_id, state, files): (V1, RunId, RunState, BTreeMap<String, ContentHash>) =
+        crate::supervisor::recovery::decode(&raw)?;
+    let id = &state.link_id;
+    ensure!(
+        (state.kind, id.clone()) == crate::model::classify_input(&state.input)
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            && matches!(
+                state.stage_status(StageId::Synthesize),
+                StageStatus::Done(_)
+            ),
+        "Incomplete lesson"
+    );
+    let read = |suffix: &str| -> Result<Vec<u8>> {
+        let name = format!("{id}_{suffix}");
+        let data = bytes(input, &name)?;
+        ensure!(
+            files.get(&name) == Some(&ContentHash::of(&data)),
+            "Changed review input: {name}"
+        );
+        Ok(data)
+    };
+    let draft: LessonDraft = serde_json::from_slice(&read("draft.json")?)?;
+    let report: Review = serde_json::from_slice(&read("claims.json")?)?;
+    ensure!(
+        report.revision_id == draft.revision_id
+            && report.decision != Decision::Withheld
+            && report.factual.passed()
+            && report.educational.passed()
+            && !draft.sections.is_empty()
+            && !report.claims.is_empty()
+            && report.section_hashes.iter().cloned().eq(draft
+                .sections
+                .iter()
+                .map(|s| (s.section.section_id, ContentHash::of(s.body().as_bytes()))))
+            && report
+                .claims
+                .iter()
+                .all(|c| c.revision_id == draft.revision_id && c.verdict == Verdict::Supported)
+            && report.claims.iter().cloned().eq(draft
+                .sections
+                .iter()
+                .flat_map(|s| s.claims.iter().cloned())
+                .map(|mut c| {
+                    c.verdict = Verdict::Supported;
+                    c
+                }))
+            && report.markdown(id).as_bytes() == read("quality_review.md")?,
+        "Missing or unsuccessful review"
+    );
+    let spec = Spec {
+        link_id: id.clone(),
+        source: state.input.starts_with("http").then_some(state.input),
+        captured_at,
+        lesson_id: lesson.unwrap_or(String::from(run_id).try_into()?),
+        revision: draft.revision_id,
+        run_id,
+        title: format!("Lesson · {}", draft.sections[0].heading()),
+        author: state.author.unwrap_or_default(),
+        language: "und".into(),
+        difficulty: "unspecified".into(),
+        topics: draft
+            .sections
+            .iter()
+            .map(|s| s.heading().to_owned())
+            .collect(),
+        tools: vec![],
+        tags: vec![],
+        reading_status: ReadingStatus::Unread,
+        assets: files
+            .iter()
+            .filter_map(|(name, hash)| {
+                Some((name.strip_prefix("assets/")?.to_owned(), hash.clone()))
+            })
+            .collect(),
+    };
+    let mut result = prepare(input, spec, prefix, Some(&files))?;
+    let rev = &mut result.archive.revision;
+    rev.sections = report
+        .section_hashes
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    rev.claims = report.claims.into_iter().map(|c| c.claim_id).collect();
+    rev.publication = PublicationState::Published;
+    Ok(result)
 }

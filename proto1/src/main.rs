@@ -70,6 +70,11 @@ fn main() -> Result<()> {
         !rest.iter().any(|a| a == "--xbook-root"),
         "Expected --xbook-root PATH immediately after the command"
     );
+    if command == "publish" {
+        return Destination::resolve(flag)
+            .and_then(|dest| destination::archive::command(&dest, command, rest))
+            .context("Delivery pending. Local checkpoint retained");
+    }
     let destination = Destination::resolve(flag)?;
     let settings = destination.preferences()?;
     match command {
@@ -279,6 +284,13 @@ USAGE:
   cargo run -- <URL_OR_IMAGE_PATH>              Launch TUI preloaded with bookmark
   cargo run -- run [OPTIONS] <URL_OR_PATH>      Run all 6 stages non-interactively
   cargo run -- resume <RUN_FOLDER_NAME>         Verify and resume an interrupted run
+
+LOCAL DELIVERY:
+  cargo run -- publish <RUN_FOLDER_NAME> [LESSON_ID]
+      Deliver a completed reviewed run to Inbox. Supply an existing lesson ID
+      to regenerate it. Retry the same command after an interruption.
+      Conflicts leave a separate Research proposal. Verifies local files only.
+      See tests/delivery.test.mjs for the disposable delivery-1 fixture.
 
 OFFLINE DRAFTS (no model, publication or replacement):
   cargo run -- archive <RUN_FOLDER_NAME> <JSON_FILE> [--history]

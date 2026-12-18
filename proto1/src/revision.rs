@@ -46,7 +46,7 @@ pub enum Decision<'a> {
 
 /// A reserved level-two heading starts the opaque reader-owned tail.
 /// Inspect line boundaries only. Never decode or rebuild the tail.
-fn personal_start(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn personal_start(bytes: &[u8]) -> Option<usize> {
     let mut offset = 0;
     for line in bytes.split_inclusive(|&byte| byte == b'\n') {
         let heading = line.strip_suffix(b"\n").unwrap_or(line);
