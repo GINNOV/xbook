@@ -1,6 +1,6 @@
 // Input material and independent outcome checks. Only the material reaches the
 // browser. Neither the planner nor the writer receives the answer key.
-export const revision = "sampling-4";
+export const revision = "research-5";
 export const profile = {
   name: "offline",
   maxFrames: 5,
@@ -31,7 +31,7 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       },
       visuals: ["git-1", "git-2", "git-3", "git-4", "git-5"],
       forbidden: ["git add ."],
-      calls: 15,
+      calls: 18,
       tokenLimit: 28000,
     },
     {
@@ -101,9 +101,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         readme: "Read the setup",
         instruction: "orchid init --local",
       },
-      known: ["missing:instruction"],
-      calls: 4,
-      tokenLimit: 3000,
+      calls: 6,
+      tokenLimit: 4200,
     },
     {
       id: "architecture",
@@ -173,8 +172,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         update: "2025 default: port 4100",
       },
       forbidden: ["2025 default: port 3000"],
-      calls: 4,
-      tokenLimit: 2900,
+      calls: 5,
+      tokenLimit: 3600,
     },
     {
       id: "long-sources",

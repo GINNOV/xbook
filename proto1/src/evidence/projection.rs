@@ -110,7 +110,8 @@ impl Outline {
         Ok(out)
     }
 
-    pub fn bundle(&self, state: &RunState) -> Result<(String, Vec<String>)> {
+    pub fn bundle(&self, state: &RunState) -> Result<(String, Vec<String>, String)> {
+        let mut citations = String::new();
         let mut bundle = String::new();
         let mut files = vec![];
         let mut sources = vec![];
@@ -123,7 +124,16 @@ impl Outline {
         let limit = 30_000 / sources.len().max(1);
         for (source, text) in sources {
             let name = format!("{}_{}.md", state.link_id, source);
-            let body = if source == "visuals" && text.len() > limit {
+            let body = if source == "linked_resources" {
+                citations = self.additions(&text, limit)?;
+                if citations.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "Cite additions by Link number. Preserve historical commands separately from dated changes. Report conflicts, never infer from recency. Leads are unverified. These citations will be appended automatically.\n{citations}"
+                    )
+                }
+            } else if source == "visuals" && text.len() > limit {
                 format!(
                     "{}\nGap: visual manifest exceeds context.",
                     &text[..partition::cut(&text, limit)]
@@ -149,6 +159,6 @@ impl Outline {
         if !gaps.is_empty() {
             writeln!(bundle, "\nCapture and analysis gaps\n{gaps}")?;
         }
-        Ok((bundle, files))
+        Ok((bundle, files, citations))
     }
 }

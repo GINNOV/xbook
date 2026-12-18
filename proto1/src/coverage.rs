@@ -23,6 +23,7 @@ pub struct Report<'a> {
     retained: usize,
     embedded: usize,
     gaps: &'a [Gap],
+    research: &'a [crate::evidence::research::Visit],
     comments: Option<&'a comments::Report>,
     note_model_review: &'static str,
     topics: Vec<Topic<'a>>,
@@ -209,6 +210,7 @@ pub fn build<'a>(
         retained: frames.clone().count(),
         embedded: frames.filter(|v| embedded_in(note, v).is_some()).count(),
         gaps: &outline.gaps,
+        research: &outline.research,
         comments: outline.comments.as_ref(),
         note_model_review: if published.is_some() {
             "pass"
@@ -504,6 +506,7 @@ fn writing_and_review_do_not_resolve_missing_evidence() -> Result<()> {
         segments: vec![],
         gaps: vec![Gap::MissingInterval("01:00".into())],
         comments: None,
+        research: vec![],
     };
     let mut report = build(&state, &outline, None)?;
     assert!(

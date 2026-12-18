@@ -56,6 +56,32 @@ function respond() {
   if (prompt.includes("Analyse evidence segments")) {
     const rows = analyse(prompt);
     const { omitAssessment } = JSON.parse(readFileSync("source.json", "utf8"));
+    if (prompt.includes("For relevant findings")) {
+      const inputs = prompt
+        .split("Source data follows.\n")[1]
+        .trim()
+        .split("\n");
+      for (const [i, row] of rows.entries()) {
+        const { owned } = JSON.parse(inputs[i]);
+        const plain = owned.match(/^\w+ documentation$/im)?.[0];
+        if (plain) row.findings.push({ category: "fact", text: plain });
+        for (const finding of row.findings) {
+          const { text } = finding;
+          const link = owned.split(text)[1]?.match(/https?:\/\/[^\s]+/);
+          const research = { decision: "supplement", primary: true };
+          if (/Read the setup|See instructions/.test(text)) {
+            research.decision = "follow";
+            research.next = link?.[0] ?? "https://docs.example.org/invented";
+          } else if (text.includes("2025 default"))
+            research.decision = "conflict";
+          else if (text.includes("orchid new")) {
+            research.decision = "verified_change";
+            research.replacement = "orchid new";
+          } else if (text.includes("Suggestion")) research.primary = false;
+          finding.research = research;
+        }
+      }
+    }
     return rows.filter(({ id }) => id !== omitAssessment);
   }
   if (ocr)
@@ -68,11 +94,15 @@ function respond() {
   }
   if (prompt.includes("disciplined research planner")) {
     const pursue = [
-      ...prompt.matchAll(/^\d+\. URL: (https:\/\/docs\.example\.org\/\S+)/gm),
+      ...prompt.matchAll(
+        /^\d+\. URL: (https:\/\/(?:docs\.example\.org|github\.com)\/\S+)/gm,
+      ),
     ].map(([, url]) => ({
       url,
       reason: "Documentation",
-      what_to_extract: "Details",
+      primary: !url.includes("forum"),
+      historical: prompt.includes("orchid old") ? "orchid old" : null,
+      what_to_extract: "Setup for " + url.split("/").at(-1).split("-")[0] + "?",
     }));
     return { pursue, skip: [], reasoning_summary: "Read linked documentation" };
   }

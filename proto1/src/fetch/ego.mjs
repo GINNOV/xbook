@@ -818,7 +818,9 @@ async function xPost() {
   }
   if (!tweets.has(action.id)) throw new Failure("wrong_source");
   return {
-    tweets: action.single ? [tweets.get(action.id)] : [...tweets.values()],
+    tweets: action.single
+      ? [{ ...tweets.get(action.id), resolved_url: navigation.href }]
+      : [...tweets.values()],
     boundary,
   };
 }
@@ -830,7 +832,7 @@ async function resource() {
       const github = /^(www\.)?github\.com$/.test(location.hostname);
       if (
         github &&
-        !/^\/[^/]+\/[^/]+(?:\/blob\/.+\/readme(?:\.[^/]+)?)?\/?$/i.test(
+        !/^\/[^/]+\/[^/]+(?:\/blob\/.+\/(?:readme(?:\.[^/]+)?|[^/]+\.md))?\/?$/i.test(
           location.pathname,
         )
       )
@@ -889,6 +891,9 @@ async function resource() {
         }
         const heading = el.closest("h1, h2, h3, h4, h5, h6, [role=heading]");
         parts.push(heading ? "### " + text : text);
+        const link = el.closest("a[href]");
+        if (link && /^https?:/.test(link.href) && text !== link.href)
+          parts.push(link.href);
         if (!el.closest("a, h1, h2, h3, h4, h5, h6, [role=heading], [role=link]"))
           prose += text;
       }

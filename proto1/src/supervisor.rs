@@ -79,6 +79,7 @@ pub struct Supervisor {
     resume_requested: bool,
     path: PathBuf,
     clock: Option<Instant>,
+    retry_limit: Option<Duration>,
     pub cancel: Cancel,
     _lock: Option<std::fs::File>,
 }
@@ -271,7 +272,7 @@ impl Supervisor {
             .limits()
             .active
             .saturating_sub(p.ledger.active());
-        let deadline = Instant::now() + timeout.min(limit);
+        let deadline = Instant::now() + timeout.min(limit).min(self.retry_limit.unwrap_or(timeout));
         let mut last_save = Instant::now();
         let kind = if round.is_some() {
             "browser"

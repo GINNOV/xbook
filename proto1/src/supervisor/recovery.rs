@@ -153,6 +153,32 @@ pub fn attempt<T>(
 }
 
 impl Supervisor {
+    pub fn admit_page(&mut self, key: &str, depth: u32, cap: usize) -> Result<bool> {
+        self.gate()?;
+        let now = self.now();
+        let reservation = self
+            .progress
+            .as_mut()
+            .unwrap()
+            .ledger
+            .reserve_page(now, key, depth, cap);
+        if reservation == Err(Denied::SkipOptional) {
+            return Ok(false);
+        }
+        self.retry_limit = budget(reservation)?;
+        self.persist()?;
+        Ok(true)
+    }
+
+    pub fn finish_page(&mut self, elapsed: Duration) -> Result<bool> {
+        if let Some(reserved) = self.retry_limit.take() {
+            self.settle_frame(reserved, elapsed)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     pub fn reserve_frame(&mut self, retry: Option<&str>) -> Result<Option<Duration>> {
         self.gate()?;
         let now = self.now();

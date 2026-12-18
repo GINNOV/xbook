@@ -423,3 +423,20 @@ fn charge_actual_review_size_and_retry_unpublished_draft() {
     );
     assert!(l.attempts().is_empty());
 }
+
+#[test]
+fn restored_pages_pay_recovery_and_never_reset_the_lower_cap() {
+    let mut ledger = Ledger::new(Profile::Quick, 0, CALL, ZERO);
+    let key = "https://docs.example.org/setup";
+    assert_eq!(ledger.reserve_page(ZERO, key, 1, 1), Ok(None));
+    let mut resumed = restore(&ledger);
+    resumed.resume(Profile::Quick, ZERO).unwrap();
+    let denied = Err(Denied::SkipOptional);
+    assert_eq!(resumed.reserve_page(ZERO, "another", 1, 1), denied);
+    assert_eq!(resumed.reserve_page(ZERO, key, 2, 1), denied);
+    let held = resumed.reserve_page(ZERO, key, 1, 1).unwrap().unwrap();
+    resumed.settle_frame(held, Duration::from_secs(2));
+    assert_eq!(resumed.research.recovery, Duration::from_secs(2));
+    assert_eq!(resumed.reserve_page(ZERO, key, 1, 1), denied);
+    assert_eq!(resumed.research.pages, 1);
+}

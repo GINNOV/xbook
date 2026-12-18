@@ -171,6 +171,13 @@ const page = {
     const { window } = new JSDOM("<main>" + html + "</main>", { url });
     if (window.document.querySelector("video"))
       evaluate = installPlayer(window, action, source, log, timing);
+    if (source?.media)
+      for (const img of window.document.images)
+        Object.defineProperties(img, {
+          currentSrc: { value: img.src },
+          naturalWidth: { value: 800 },
+          naturalHeight: { value: 180 },
+        });
     window.HTMLElement.prototype.scrollIntoView = () => {};
     Object.defineProperty(window.HTMLElement.prototype, "innerText", {
       get() {
@@ -194,7 +201,8 @@ const page = {
     if (!fn(arg)) throw Error("timeout");
   },
 };
-navigationFixture(page);
+const target = request && JSON.parse(request[1]).url;
+navigationFixture(page, source?.navigation?.[target]);
 globalThis.createTaskSpace = (name) => {
   timing("browserStartup", performance.now());
   log("create " + name);

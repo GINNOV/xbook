@@ -168,6 +168,12 @@ pub struct PlannedLink {
     pub url: String,
     pub reason: String,
     pub what_to_extract: String,
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub historical: Option<String>,
+    #[serde(default)]
+    pub audience: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
