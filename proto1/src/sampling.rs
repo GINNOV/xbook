@@ -1,6 +1,6 @@
 mod policy;
 
-use crate::ai::{call_text, call_vision, parse_json_from_llm};
+use crate::ai::{self, InputId, Role, parse_json_from_llm};
 use crate::budget::Research;
 use crate::debug_log::log_debug;
 use crate::evidence::{Category, Outline};
@@ -83,11 +83,18 @@ struct Plan {
 }
 
 fn suggest(state: &mut RunState, outline: &Outline) -> Result<Vec<policy::Suggestion>> {
+    let context = outline.planning(state)?;
     let prompt = format!(
         "You are selecting key video frames. Suggest practical questions about visible steps across chapters including the final third. Use observed transcript timestamps only, never infer speech. Repeat a question for alternative times. Return only JSON {{\"frames\":[{{\"timestamp_sec\":123,\"reason\":\"Which settings are enabled?\"}}]}} or an empty frames array.\n{}",
-        outline.planning(state)?
+        context
     );
-    let result = call_text(state, &prompt).and_then(|raw| parse_json_from_llm::<Plan>(&raw));
+    let result = ai::text(
+        state,
+        Role::Planning,
+        &prompt,
+        vec![InputId::text(&context)],
+    )
+    .and_then(|raw| parse_json_from_llm::<Plan>(&raw));
     state.jobs.gate()?;
     match result {
         Ok(plan) => Ok(plan.frames),
@@ -148,7 +155,7 @@ Keep only if the visible pixels directly answer the question. Give a concrete vi
 Return only JSON {{"keep":false,"answer":null,"reject_reason":"why","redundant":false,"cleaned_text":null,"annotations":[]}}. cleaned_text is verbatim legible text only."#,
         crate::annotate::instructions(state.budget.profile)
     );
-    let result = call_vision(state, &prompt, &[path.to_owned()])
+    let result = ai::vision(state, &prompt, path, &source.sha256)
         .and_then(|raw| parse_json_from_llm::<Inspection>(&raw));
     state.jobs.gate()?;
     let insp = match result {

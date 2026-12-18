@@ -1,4 +1,4 @@
-use crate::ai::{call_text, call_vision, parse_json_from_llm};
+use crate::ai::{self, InputId, Role, parse_json_from_llm};
 use crate::annotate::annotate_image;
 use crate::debug_log::log_debug;
 use crate::evidence::{self, Outline};
@@ -69,6 +69,7 @@ fn drive(
                 state.backend,
                 state.budget.clone(),
             );
+            next.settings = state.settings.clone();
             next.extra_notes = state.extra_notes.clone();
             next.extra_urls = state.extra_urls.clone();
             *state = next;
@@ -107,6 +108,9 @@ fn drive(
         loop {
             let result = execute_stage(state, stage, progress);
             if result.is_ok() {
+                if stage == StageId::Synthesize {
+                    state.lesson_goal.clear();
+                }
                 recovery::checkpoint(state)?;
                 break;
             }
@@ -324,7 +328,7 @@ Return ONLY valid JSON matching this schema:
         md.push_str(&format!(
             "## Image {processed}: `{rel}`\n\n- **OCR Stats:** {ocr_meta}\n\n"
         ));
-        let inspection = call_vision(state, &prompt, std::slice::from_ref(img_path))
+        let inspection = ai::vision(state, &prompt, img_path, &source.sha256)
             .and_then(|raw| parse_json_from_llm::<VisionOcrOutput>(&raw));
         let (description, annotations) = match inspection {
             Ok(vout) => {
@@ -521,22 +525,28 @@ Return ONLY valid JSON:
         cand_list = cand_list
     );
 
-    let mut plan =
-        match call_text(state, &prompt).and_then(|raw| parse_json_from_llm::<LinkPlan>(&raw)) {
-            Ok(plan) => plan,
-            Err(e) => {
-                log_debug(
-                    state,
-                    "Plan",
-                    "Skipped optional links",
-                    truncate_str(&e.to_string(), 240),
-                );
-                LinkPlan {
-                    reasoning_summary: "Planner unavailable. No additional links opened.".into(),
-                    ..Default::default()
-                }
+    let mut plan = match ai::text(
+        state,
+        Role::Planning,
+        &prompt,
+        vec![InputId::text(&primary_preview), InputId::text(&cand_list)],
+    )
+    .and_then(|raw| parse_json_from_llm::<LinkPlan>(&raw))
+    {
+        Ok(plan) => plan,
+        Err(e) => {
+            log_debug(
+                state,
+                "Plan",
+                "Skipped optional links",
+                truncate_str(&e.to_string(), 240),
+            );
+            LinkPlan {
+                reasoning_summary: "Planner unavailable. No additional links opened.".into(),
+                ..Default::default()
             }
-        };
+        }
+    };
 
     // Enforce hard budget & whitelist against eligible candidates (prevent LLM-invented URLs!)
     let mut allowed_set: HashSet<String> =
@@ -835,8 +845,14 @@ Return ONLY the complete Markdown content of `{link_id}_note.md` (starting with 
 
     ensure!(!included_files.is_empty(), "No source files to synthesize");
     let mut request = prompt.clone();
+    let mut inputs = vec![InputId::text(&bundle)];
     for attempt in 1..=2 {
-        let note = strip_outer_markdown_fence(&call_text(state, &request)?);
+        let note = strip_outer_markdown_fence(&ai::text(
+            state,
+            Role::Writing,
+            &request,
+            std::mem::take(&mut inputs),
+        )?);
         let audit =
             validate_note(state, &note, &bundle).and_then(|_| audit_claims(state, &note, &bundle));
         match audit {
@@ -874,6 +890,11 @@ Return ONLY the complete Markdown content of `{link_id}_note.md` (starting with 
                     attempt == 1,
                     "Note withheld after review. See the debug file. {reason}"
                 );
+                inputs = vec![
+                    InputId::text(&bundle),
+                    InputId::text(&note),
+                    InputId::text(&reason),
+                ];
                 request = format!(
                     "{prompt}\n\nRevise this draft to correct the following issues. Omit unsupported material.\n{reason}\n\nDraft:\n{note}"
                 );
@@ -998,12 +1019,14 @@ Return VERDICT: PASS on the first line if supported. Otherwise return VERDICT: W
 ## Evidence
 {bundle}"#
     );
-    let verdict = call_text(state, &prompt)?;
+    let verdict = ai::text(
+        state,
+        Role::Review,
+        &prompt,
+        vec![InputId::text(bundle), InputId::text(note)],
+    )?;
     ensure!(
-        verdict
-            .lines()
-            .next()
-            .is_some_and(|s| s.trim() == "VERDICT: PASS"),
+        ai::review_passed(&verdict),
         "{}",
         truncate_str(&verdict, 600)
     );

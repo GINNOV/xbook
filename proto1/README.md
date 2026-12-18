@@ -19,7 +19,7 @@ The launcher uses Cargo and the existing Rust prototype. You can also run `cargo
 ## What you need
 
 - Rust stable with Cargo, plus Ego Lite with `ego-browser` available. Check `ego-browser skill` if the browser cannot start.
-- An authenticated AI CLI. XBook looks for Codex, Claude, then Gemini. Use `--backend codex` to choose one explicitly. Captured text and selected images are shared with that backend for analysis. Its provider may process them remotely.
+- An authenticated AI CLI. XBook looks for Codex, then Claude. Claude runs in bare text-only mode with `ANTHROPIC_API_KEY`. Gemini dispatch is disabled because this adapter cannot isolate tools. Selected inputs may be processed remotely by the configured providers.
 - Tesseract for local OCR. On macOS, `brew install tesseract` installs the English language data. Vision can still inspect an image when OCR fails.
 
 ## How capture works
@@ -524,3 +524,56 @@ Supply the complete part count and a bounded review request when creating the
 ledger. Submit required and optional batches separately. Use the same work ID
 for retries. Advance the monotonic clock through waits and pause before idle.
 A restored ledger starts paused. Reconcile pending attempts before retrying.
+
+### Check model routing (issue #96)
+
+Use stable Rust, Cargo, Node and the repository's `sharp` and `jsdom` dependencies.
+From `proto1/`, run the disposable `roles-1` fixture. It supplies its own
+browser and model processes. The printed revision covers both CLI and fixture.
+
+```sh
+git rev-parse HEAD
+node --test tests/roles.test.mjs
+```
+
+The test writes a temporary settings file like this. Model names are stand-ins.
+
+```json
+{
+  "default": { "backend": "codex", "model": "general", "vision": true },
+  "roles": {
+    "comments": { "model": "discussion" },
+    "review": { "backend": "claude", "model": "checker" }
+  },
+  "learning": {
+    "knowledge_level": "advanced",
+    "explanations": "short",
+    "examples": "real",
+    "troubleshooting": "check error codes",
+    "visuals": "prefer diagrams"
+  }
+}
+```
+
+1. Check the printed role rows. Expect separate comment and review models,
+   input IDs, 60 reported input tokens and 7 output tokens per stub call.
+2. The first run passes `--lesson-goal "beginner walkthrough"`. Expect
+   “Beginner lesson”, then “Standard lesson” for the same input without
+   that flag. Only the writer receives preferences. An interrupted run
+   keeps its goal in its private checkpoint until completion.
+3. Expect zero requests for incompatible vision routes. Only the selected
+   image reaches the supported vision model. The cache test repeats analysis,
+   then changes the backend and evidence. Only the identical call hits.
+
+`--settings FILE` reads JSON without editing it. Role keys are `planning`,
+`comments`, `transcript`, `vision`, `writing` and `review`. Each override
+replaces a route and inherits the active backend if omitted. Named Codex
+image models require `"vision": true`. Optional `context_tokens` sets the
+estimated context limit including output allowance. Usage stays estimated
+when the CLI omits token counts. Cost stays unknown.
+
+In the private run folder, parse the second element of `.jobs.json` as JSON.
+Each `models` row links to `ledger.attempts[ticket]` for usage. A cache hit
+has no ticket. The default analyst can combine comments and transcript
+segments in one call (`includes_comments`). Overriding either role splits
+those inputs. Writing and review always run separately without cache reuse.

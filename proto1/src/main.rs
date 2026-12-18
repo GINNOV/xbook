@@ -85,7 +85,9 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
     if std::io::stdin().is_terminal() {
         supervisor::listen();
     }
-    let mut backend = ai::detect_default_backend();
+    let mut backend = None;
+    let mut settings = ai::Settings::default();
+    let mut lesson_goal = None;
     let mut options = profile::Options::default();
     let mut window = evidence::default_window();
     let mut extra_urls: Vec<String> = Vec::new();
@@ -101,9 +103,13 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
         match arg.as_str() {
             "--control" => supervisor::listen(),
             "--backend" | "-b" => {
-                backend = AiBackend::from_str_loose(value()?)
-                    .ok_or_else(|| anyhow::anyhow!("Choose codex, claude or gemini"))?
+                backend = Some(
+                    AiBackend::from_str_loose(value()?)
+                        .ok_or_else(|| anyhow::anyhow!("Choose codex, claude or gemini"))?,
+                )
             }
+            "--settings" => settings = ai::Settings::read(std::fs::File::open(value()?)?)?,
+            "--lesson-goal" => lesson_goal = Some(value()?.clone()),
             "--profile" => options.profile = profile::parse(value()?)?,
             "--goal" => options.goal = value()?.clone(),
             "--analysis-bytes" => window = value()?.parse()?,
@@ -126,8 +132,20 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
         anyhow::bail!("missing bookmark URL or image path");
     };
 
+    let backend = backend
+        .or(settings.default.backend.take())
+        .unwrap_or_else(ai::detect_default_backend);
     let mut state = RunState::new(&target, runs_root, backend, BudgetConfig::default());
     options.apply(&mut state);
+    state.settings = settings;
+    state.lesson_goal = lesson_goal.unwrap_or_else(|| options.goal.clone());
+    anyhow::ensure!(state.lesson_goal.len() <= 1024, "Lesson goal too long");
+    for &role in state.settings.roles.keys() {
+        state.settings.route(role, backend)?;
+    }
+    if state.kind == model::LinkKind::Image {
+        state.settings.route(ai::Role::Vision, backend)?;
+    }
     anyhow::ensure!(
         (24576..=65536).contains(&window),
         "Choose 24576–65536 analysis bytes"
@@ -189,9 +207,14 @@ Profile ceilings (links / comments / frame candidates / vision images)
 Frames are a sample. Only one level of links is followed.
 OPTIONS:
   --control                         Read control lines from piped stdin
-  --backend <claude|codex|gemini>   Local AI CLI backend (default: auto-detected)
+  --backend <claude|codex>          Local AI CLI backend (default: auto-detected)
+  --settings <JSON_FILE>            Read default, roles and learning preferences
+                                    Named vision models need vision=true (Codex only)
+                                    Claude supports text. Gemini is blocked without tool isolation
+                                    Offline example in proto1/tests/roles.test.mjs
+  --lesson-goal <TEXT>              Override preferences only for writing this lesson
   --profile <NAME>                  quick, deep, comprehensive or auto (default)
-  --goal <TEXT>                     Guide auto selection, e.g. triage or tutorial
+  --goal <TEXT>                     Guide auto selection and set the one-run lesson goal
                                     Uncertain sources default to Deep
   --analysis-bytes <N>              Evidence window including reserves (24576–65536, default 32768)
   --max-links <N>                   Lower the link cap (0 disables link following)

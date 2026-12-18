@@ -1,3 +1,4 @@
+import { modelScript } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -31,7 +32,9 @@ function fixture(t) {
   for (const tool of ["ego-browser", "codex", "tesseract"]) {
     writeFileSync(
       file(tool),
-      `#!/bin/sh\nexec "$NODE" "$FIXTURE" ${tool} "$@"\n`,
+      tool === "codex"
+        ? modelScript("controller-child")
+        : `#!/bin/sh\nexec "$NODE" "$FIXTURE" ${tool} "$@"\n`,
       { mode: 0o700 },
     );
   }
@@ -205,6 +208,15 @@ for (const mode of ["reader", "takeover"]) {
     assert.match(await f.start(mode, args).end(1), /ownership/);
     assert.doesNotMatch(f.trace(), /finish/);
     assert.ok(!existsSync(f.file(`runs/${id}/${id}_note.md`)));
+    await f.start("ready", ["resume", id]).end(0);
+    const jobs = JSON.parse(
+      JSON.parse(readFileSync(f.file(`runs/${id}/.jobs.json`), "utf8"))[1],
+    );
+    const reviews = jobs.ledger.attempts.filter((a) => a.work === "Review");
+    assert.deepEqual(
+      reviews.map((a) => a.succeeded),
+      [false, true],
+    );
   });
 }
 

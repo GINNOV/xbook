@@ -13,7 +13,9 @@ const log = (line) => appendFileSync("trace", line + "\n");
 const mode = readFileSync("mode", "utf8");
 const tool = process.argv[2];
 if (mode === "noise") {
-  for (const fd of [2, 1]) writeFileSync(fd, " ".repeat(512 * 1024));
+  // The model fixture reserves stdout for the answer and fd 3 for CLI logs.
+  for (const fd of [2, tool === "codex" ? 3 : 1])
+    writeFileSync(fd, " ".repeat(512 * 1024));
 }
 const input = readFileSync(0, "utf8");
 if (mode === tool) {

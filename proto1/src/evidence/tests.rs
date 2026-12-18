@@ -1,14 +1,15 @@
 use super::*;
 use serde_json::{Value, json};
 
-fn fixture(docs: &[Document], ask: impl FnMut(&str) -> Result<String>) -> Result<Outline> {
+fn fixture(docs: &[Document], mut ask: impl FnMut(&str) -> Result<String>) -> Result<Outline> {
     index(
         docs,
         RunId::new()?,
         SourceId::X("1".into()),
         24576,
         None,
-        ask,
+        false,
+        |prompt, _| ask(prompt),
     )
 }
 
@@ -169,7 +170,8 @@ fn repeated_ids_and_missing_assessments_still_get_one_decision() -> Result<()> {
         SourceId::YouTube("12345678901".into()),
         24576,
         Some(&log),
-        |_| Ok("[]".into()),
+        true,
+        |_, _| Ok("[]".into()),
     )?;
     assert_eq!(outline.gaps.len(), outline.segments.len());
     let report = json!(outline.comments);
@@ -218,7 +220,8 @@ fn retry_keeps_only_unchanged_caption_identity() -> Result<()> {
             SourceId::YouTube("12345678901".into()),
             24576,
             None,
-            |_| Ok("[]".into()),
+            true,
+            |_, _| Ok("[]".into()),
         )
     };
     let first = analyse("Initial")?;

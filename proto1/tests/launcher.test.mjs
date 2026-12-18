@@ -1,3 +1,4 @@
+import { modelScript } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -26,7 +27,9 @@ function fixture(t) {
   for (const tool of ["ego-browser", "codex"])
     writeFileSync(
       join(cwd, tool),
-      `#!/bin/sh\nexec "$NODE" "$STUB" ${tool} "$@"\n`,
+      tool === "codex"
+        ? modelScript("launcher-child")
+        : `#!/bin/sh\nexec "$NODE" "$STUB" ${tool} "$@"\n`,
       { mode: 0o700 },
     );
   const read = (path) =>
