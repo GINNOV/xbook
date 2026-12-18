@@ -50,6 +50,7 @@ pub fn fetch_approved_links(state: &mut RunState) -> Result<Vec<FetchedResource>
                             timestamp_sec: None,
                             description: cap_text.clone(),
                             relevance: format!("Discovered in {}", res.title),
+                            source: None,
                             annotations: Vec::new(),
                         });
                     }

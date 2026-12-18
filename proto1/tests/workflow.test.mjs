@@ -1,3 +1,4 @@
+import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -11,7 +12,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import sharp from "sharp";
 import { benchmark, binary, buildCli } from "./benchmark.mjs";
 import { fixtures, replayTargets as targets } from "./manifest.mjs";
 import { score } from "./oracle.mjs";
@@ -117,15 +117,7 @@ const baseline = {
 async function replay(t, stuckAt) {
   const f = fixture(t, targets.length);
   for (const seconds of targets) {
-    // Distinct pixels keep real SHA-256 deduplication active.
-    await sharp({
-      create: {
-        width: 16,
-        height: 9,
-        channels: 3,
-        background: { r: seconds % 256, g: 100, b: 200 },
-      },
-    })
+    await screen("Git replay " + seconds)
       .jpeg()
       .toFile(join(f.cwd, seconds + ".jpg"));
   }
@@ -230,9 +222,7 @@ test("Git replay with healthy player", async (t) => {
 async function player(t, mode, times = [2700]) {
   const f = fixture(t, times.length);
   for (const seconds of times)
-    await sharp({
-      create: { width: 16, height: 9, channels: 3, background: "blue" },
-    })
+    await screen("Demo " + seconds)
       .jpeg()
       .toFile(join(f.cwd, seconds + ".jpg"));
   const result = f.run(
@@ -346,13 +336,9 @@ for (const env of [
   });
 }
 
-test("images retain OCR and context, with browser retrieval only for URLs", (t) => {
+test("images retain OCR and context, with browser retrieval only for URLs", async (t) => {
   const f = fixture(t);
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-    "base64",
-  );
-  writeFileSync(join(f.cwd, "sample.png"), png);
+  await screen("Captured text").png().toFile(join(f.cwd, "sample.png"));
   const result = f.run("sample.png", { EXTRA: "![[assets/input_image.png]]" }, [
     "--note",
     "Supplied label",

@@ -1,4 +1,4 @@
-import sharp from "sharp";
+import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -175,11 +175,7 @@ test("direct paths use the selected ledger, preserve flags, zero caps and no lin
 
 test("45 s wait, delayed child confirmation, checkpoint and repeat identity", async (t) => {
   const f = fixture(t);
-  await sharp({
-    create: { width: 10, height: 10, channels: 3, background: "blue" },
-  })
-    .jpeg()
-    .toFile(join(f.cwd, "frame.jpg"));
+  await screen("Create a branch").jpeg().toFile(join(f.cwd, "frame.jpg"));
   const app = f.start(
     ["run", "--control", "--max-links", "0", "--profile", "deep", video],
     "1",
@@ -212,7 +208,7 @@ test("45 s wait, delayed child confirmation, checkpoint and repeat identity", as
   const resumed = await f.start(["resume", id]).end();
   assert.match(
     resumed,
-    /planned 2 · attempted 4 · captured 2 · inspected 2 · retained 1 · embedded 0/,
+    /planned 2 · attempted 4 · captured 2 · inspected 1 · retained 1 · embedded 0 · filtered 1/,
   );
   assert.equal(f.read("trace"), "youtube 30\nwaiting\nwaiting\nfinish\n");
   console.log(

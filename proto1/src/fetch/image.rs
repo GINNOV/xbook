@@ -1,16 +1,15 @@
 use crate::debug_log::log_debug;
 use crate::model::RunState;
 use anyhow::{Context, Result};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, Clone)]
 pub struct OcrResult {
-    pub image_rel_path: String,
-    pub width: u32,
-    pub height: u32,
     pub text: String,
+    pub word_centers: BTreeMap<String, Vec<(u32, u32)>>,
     pub word_count: usize,
     pub avg_confidence: f32,
 }
@@ -84,7 +83,6 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
 }
 
 pub fn run_tesseract_ocr(image_path: &Path, state: &mut RunState) -> Result<OcrResult> {
-    let (width, height) = image::image_dimensions(image_path).unwrap_or((0, 0));
     let rel = image_path
         .strip_prefix(&state.run_dir)
         .unwrap_or(image_path)
@@ -112,6 +110,7 @@ pub fn run_tesseract_ocr(image_path: &Path, state: &mut RunState) -> Result<OcrR
 
     let tsv = String::from_utf8_lossy(&out.stdout);
     let mut lines_map: Vec<((i32, i32, i32), Vec<String>)> = Vec::new();
+    let mut word_centers = BTreeMap::new();
     let mut conf_sum = 0.0f32;
     let mut word_count = 0usize;
 
@@ -128,22 +127,35 @@ pub fn run_tesseract_ocr(image_path: &Path, state: &mut RunState) -> Result<OcrR
         if conf < 0.0 || word.is_empty() {
             continue;
         }
+        if conf >= 80.0
+            && let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+                cols[6].parse::<u32>(),
+                cols[7].parse::<u32>(),
+                cols[8].parse::<u32>(),
+                cols[9].parse::<u32>(),
+            )
+            && w > 0
+            && h > 0
+        {
+            word_centers
+                .entry(word.to_owned())
+                .or_insert_with(Vec::new)
+                .push((x.saturating_add(w / 2), y.saturating_add(h / 2)));
+        }
         let block_num: i32 = cols[2].parse().unwrap_or(0);
         let par_num: i32 = cols[3].parse().unwrap_or(0);
         let line_num: i32 = cols[4].parse().unwrap_or(0);
         let key = (block_num, par_num, line_num);
 
-        if conf >= 30.0 {
-            conf_sum += conf;
-            word_count += 1;
-            if let Some((last_key, words)) = lines_map.last_mut()
-                && *last_key == key
-            {
-                words.push(word.to_string());
-                continue;
-            }
-            lines_map.push((key, vec![word.to_string()]));
+        conf_sum += conf;
+        word_count += 1;
+        if let Some((last_key, words)) = lines_map.last_mut()
+            && *last_key == key
+        {
+            words.push(word.to_string());
+            continue;
         }
+        lines_map.push((key, vec![word.to_string()]));
     }
 
     let text = lines_map
@@ -159,10 +171,8 @@ pub fn run_tesseract_ocr(image_path: &Path, state: &mut RunState) -> Result<OcrR
     };
 
     Ok(OcrResult {
-        image_rel_path: rel,
-        width,
-        height,
         text,
+        word_centers,
         word_count,
         avg_confidence,
     })

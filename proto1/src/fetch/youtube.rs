@@ -241,10 +241,6 @@ pub fn extract_youtube_frame(
     if matches!(frame.status, FrameStatus::Captured) {
         let actual = frame.actual.context("Missing frame time")?;
         anyhow::ensure!((actual - seconds as f64).abs() <= 0.5, "Wrong frame time");
-        image::ImageReader::open(exchange.media())?
-            .with_guessed_format()?
-            .decode()
-            .context("Unreadable video frame")?;
         state.jobs.gate()?;
         fs::copy(exchange.media(), path)?;
     }

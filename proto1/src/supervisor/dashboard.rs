@@ -9,6 +9,8 @@ pub struct Frames {
     pub attempted: usize,
     pub captured: usize,
     pub inspected: usize,
+    #[serde(default)]
+    pub filtered: usize,
     targets: std::collections::BTreeSet<u64>,
 }
 
@@ -157,10 +159,10 @@ impl Supervisor {
             "idle"
         };
         let mut gaps = d.gaps.clone();
-        if f.inspected < f.captured {
+        if f.inspected + f.filtered < f.captured {
             gaps.push(format!(
                 "{} captures without inspection",
-                f.captured - f.inspected
+                f.captured - f.inspected - f.filtered
             ));
         }
         let gaps = if gaps.is_empty() {
@@ -180,7 +182,7 @@ impl Supervisor {
         eprintln!(
             "Task {} · {control} · elapsed {:.1}s · wait {wait} {:.1}s
 Chapter {chapter} · target {target} · actual {actual} · player {player} · retries {}
-Frame sample · planned {} · attempted {} · captured {} · inspected {} · retained {} · embedded {}
+Frame sample · planned {} · attempted {} · captured {} · inspected {} · retained {} · embedded {} · filtered {}
 Evidence {} · gaps {gaps}
 Model {model} · {} calls · ~{} tokens · {} images · cost unknown",
             d.task,
@@ -193,6 +195,7 @@ Model {model} · {} calls · ~{} tokens · {} images · cost unknown",
             f.inspected,
             d.retained,
             d.embedded,
+            f.filtered,
             if d.evidence.is_empty() {
                 "verifying"
             } else {
