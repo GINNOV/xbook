@@ -1,12 +1,19 @@
 use super::super::directory::DirectoryPin;
 use super::*;
 
+pub(super) enum Check<'a> {
+    Stored,
+    Staged(&'a [u8]),
+    Active(RunId, &'a str),
+}
+
 pub(super) struct Index {
-    dirs: BTreeMap<String, DirectoryPin>,
+    pub(super) dirs: BTreeMap<String, DirectoryPin>,
     basenames: BTreeMap<String, usize>,
     files: BTreeSet<String>,
+    uncertain: bool,
     notes: Vec<(String, LessonId)>,
-    archives: Vec<Archive>,
+    pub(super) archives: Vec<Archive>,
 }
 
 impl Index {
@@ -16,6 +23,7 @@ impl Index {
             basenames: BTreeMap::new(),
             files: BTreeSet::new(),
             notes: vec![],
+            uncertain: false,
             archives: vec![],
         };
         for area in ["Inbox", "Knowledge", "Assets", "Research"] {
@@ -36,15 +44,22 @@ impl Index {
             if (path.starts_with("Inbox") || path.starts_with("Knowledge"))
                 && name.to_ascii_lowercase().ends_with(".md")
             {
-                let text = String::from_utf8(bytes(&dir, &name)?)?.replace("\r\n", "\n");
-                if let Some(header) = body(&text)?.0 {
-                    #[derive(Deserialize)]
-                    struct Identity {
-                        lesson_id: Option<LessonId>,
-                    }
-                    if let Some(id) = serde_yaml_ng::from_str::<Identity>(header)?.lesson_id {
-                        self.notes.push((child.clone(), id));
-                    }
+                let text = String::from_utf8_lossy(&bytes(&dir, &name)?).replace("\r\n", "\n");
+                #[derive(Deserialize)]
+                struct Identity {
+                    lesson_id: Option<LessonId>,
+                }
+                let identity = body(&text).and_then(|(header, _)| {
+                    Ok(header
+                        .map(serde_yaml_ng::from_str::<Identity>)
+                        .transpose()?)
+                });
+                match identity {
+                    Ok(Some(Identity {
+                        lesson_id: Some(id),
+                    })) => self.notes.push((child.clone(), id)),
+                    Err(_) => self.uncertain = true,
+                    _ => (),
                 }
             }
             if path.starts_with("Research") && name.ends_with("_archive.json") {
@@ -63,11 +78,27 @@ impl Index {
         Ok(())
     }
 
-    fn note(&self, lesson: LessonId) -> Result<Option<&str>> {
+    pub(super) fn note(&self, lesson: LessonId) -> Result<Option<&str>> {
+        ensure!(!self.uncertain, "Unidentified lesson properties");
         let mut matches = self.notes.iter().filter(|(_, id)| *id == lesson);
         let first = matches.next();
         ensure!(matches.next().is_none(), "Ambiguous lesson ID");
         Ok(first.map(|(path, _)| path.as_str()))
+    }
+
+    pub(super) fn conflict_copy(&self, path: &str) -> bool {
+        let stem = path
+            .strip_suffix(".md")
+            .unwrap_or(path)
+            .to_ascii_lowercase();
+        self.files.iter().any(|file| {
+            let lower = file.to_ascii_lowercase();
+            lower.starts_with(&stem)
+                && lower.ends_with(".md")
+                && ["conflicted copy", "sync-conflict", "sync conflict"]
+                    .iter()
+                    .any(|marker| lower.contains(marker))
+        })
     }
 
     fn copies(&self, name: &str) -> usize {
@@ -166,7 +197,11 @@ impl Index {
         let links = self.verify(
             archive,
             prefix,
-            requested.is_none().then_some((props.run_id, content)),
+            if requested.is_none() {
+                Check::Active(props.run_id, content)
+            } else {
+                Check::Stored
+            },
         )?;
         let note = if requested.is_some() {
             archive.snapshot()
@@ -184,11 +219,11 @@ impl Index {
         Ok(())
     }
 
-    fn verify(
+    pub(super) fn verify(
         &self,
         archive: &Archive,
         prefix: &str,
-        active: Option<(RunId, &str)>,
+        check: Check,
     ) -> Result<BTreeSet<String>> {
         let rev = &archive.revision;
         let research = archive.research();
@@ -222,11 +257,14 @@ impl Index {
                     && name.ends_with(".md"),
                 "Evidence path mismatch"
             );
-            let data = self.read(path)?;
+            let data = match check {
+                Check::Staged(note) if path == snapshot => note.to_vec(),
+                _ => self.read(path)?,
+            };
             ensure!(ContentHash::of(&data) == *hash, "Hash mismatch: {path}");
             let text = std::str::from_utf8(&data)?;
             if path == snapshot
-                && let Some((run, content)) = active
+                && let Check::Active(run, content) = check
             {
                 ensure!(
                     run == rev.run_id && content.starts_with(body(text)?.1),

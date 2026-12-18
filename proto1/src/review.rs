@@ -9,7 +9,7 @@ mod tests;
 use crate::model::v1::*;
 use anyhow::{Result, ensure};
 pub use grounding::Original;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 pub struct Section<'a> {
@@ -26,7 +26,7 @@ pub struct Draft<'a> {
     pub claims: &'a [ClaimRecord],
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     Withheld,
@@ -34,7 +34,7 @@ pub enum Decision {
     ReviewedWithDisclosures,
 }
 
-#[derive(Default, Debug, Serialize)]
+#[derive(Default, Debug, Serialize, Deserialize)]
 pub struct Pass {
     pub failures: Vec<String>,
     observations: Vec<String>,
@@ -60,7 +60,7 @@ impl Pass {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Review {
     pub schema_version: V1,
     pub revision_id: RevisionId,

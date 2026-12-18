@@ -27,7 +27,11 @@ pub(super) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
 
 pub(super) fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
     ensure!(path.symlink_metadata()?.is_file(), "Invalid checkpoint");
-    let (hash, data): (ContentHash, String) = serde_json::from_slice(&fs::read(path)?)?;
+    decode(&fs::read(path)?)
+}
+
+pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let (hash, data): (ContentHash, String) = serde_json::from_slice(bytes)?;
     ensure!(
         ContentHash::of(data.as_bytes()) == hash,
         "Damaged checkpoint"
