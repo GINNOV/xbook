@@ -4,6 +4,7 @@ mod ai;
 mod annotate;
 mod budget;
 mod checkpoint;
+mod coverage;
 mod debug_log;
 mod evidence;
 mod fetch;

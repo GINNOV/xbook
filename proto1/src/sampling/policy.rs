@@ -21,7 +21,8 @@ pub struct Question {
     pub text: String,
     priority: Priority,
     pub times: VecDeque<u64>,
-    pub attempts: Vec<String>,
+    pub record: usize,
+    pub attempts: usize,
     pub answered: bool,
 }
 
@@ -35,7 +36,7 @@ pub struct Topic {
 
 impl Topic {
     fn passes(&self) -> usize {
-        self.questions.iter().map(|q| q.attempts.len()).sum()
+        self.questions.iter().map(|q| q.attempts).sum()
     }
 
     pub fn pending(&self) -> Option<usize> {
@@ -68,7 +69,8 @@ impl Topic {
                 text,
                 priority,
                 times: VecDeque::from([time]),
-                attempts: vec![],
+                record: 0,
+                attempts: 0,
                 answered: false,
             });
         }

@@ -170,6 +170,13 @@ async function replay(t, stuckAt) {
       readFileSync(join(f.cwd, seconds + ".jpg")),
     );
   }
+  const coverage = JSON.parse(f.read(dir + "yt_12345678901_coverage.json"));
+  assert.equal(coverage.retained, files.length);
+  assert.equal(coverage.embedded, 0);
+  assert.equal(
+    coverage.frames.attempted,
+    events.filter((e) => e.startsWith("seek ")).length,
+  );
   const visuals = read("visuals");
   assert.deepEqual(
     [...visuals.matchAll(/Original File:\*\* `assets\/([^`]+)`/g)].map(
@@ -329,6 +336,13 @@ for (const env of [
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Note withheld/);
     assert.ok(!f.exists("runs/x_1/x_1_note.md"));
+    const coverage = JSON.parse(f.read("runs/x_1/x_1_coverage.json"));
+    assert.equal(coverage.note_model_review, "no published note");
+    assert.ok(
+      coverage.topics.every(
+        (t) => !t.output_section && t.review === "unchecked",
+      ),
+    );
     assert.equal(
       f.read("runs/x_1/x_1_debug.md").match(/Draft withheld/g)?.length,
       2,

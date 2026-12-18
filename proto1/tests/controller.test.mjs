@@ -114,6 +114,15 @@ test("stop during an ad confirms cancellation and restart retains the wait charg
   assert.ok(charged.secs < 45);
   await f.start("ready", ["resume", id]).end(0);
   assert.deepEqual(recovery(), charged);
+  const base = `runs/${id}/${id}_`;
+  const coverage = JSON.parse(f.read(base + "coverage.json"));
+  const [question] = coverage.topics.flatMap((t) => t.questions);
+  assert.match(question.open_gap, /interrupted/);
+  assert.equal(question.attempts.length, 1);
+  assert.equal(question.attempts[0].seeks, coverage.frames.attempted);
+  assert.equal(coverage.frames.inspected, 0);
+  assert.match(f.read(base + "visuals.md"), /fixture.*unanswered/);
+  assert.match(f.read(base + "coverage.md"), /fixture[\s\S]*OPEN/);
   assert.equal(f.trace().match(/frame/g).length, 1);
 });
 

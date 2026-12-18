@@ -99,14 +99,7 @@ pub fn stage(state: &mut RunState, stage: StageId) {
         state.jobs.live.retained = frames.clone().count();
         if let Ok(note) = std::fs::read_to_string(state.artifact_path("note")) {
             state.jobs.live.embedded = frames
-                .filter(|v| {
-                    std::iter::once(&v.rel_path)
-                        .chain(v.annotated_rel_path.iter())
-                        .any(|p| {
-                            note.contains(&format!("![[{p}]]"))
-                                || note.contains(&format!("![[{p}|"))
-                        })
-                })
+                .filter(|v| crate::coverage::embedded_in(&note, v).is_some())
                 .count();
         }
     }

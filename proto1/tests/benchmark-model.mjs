@@ -53,7 +53,11 @@ function draft(bundle) {
 }
 
 function respond() {
-  if (prompt.includes("Analyse evidence segments")) return analyse(prompt);
+  if (prompt.includes("Analyse evidence segments")) {
+    const rows = analyse(prompt);
+    const { omitAssessment } = JSON.parse(readFileSync("source.json", "utf8"));
+    return rows.filter(({ id }) => id !== omitAssessment);
+  }
   if (ocr)
     return "header\n5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t99\t" + observation();
   if (prompt.includes("inspecting a real bookmarked image")) {

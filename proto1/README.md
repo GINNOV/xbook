@@ -40,6 +40,7 @@ Copy the **whole run folder** under `proto1/runs/` into your Obsidian vault. Ope
 
 - `<link_id>_note.md` contains a summary, short sections, inline sources and links to the evidence.
 - `<link_id>_debug.md` records what ran, what was skipped and why. The detailed link choices and visual manifest live in `_plan.md` and `_visuals.md`.
+- `<link_id>_coverage.md` links topic evidence to sampled frames and the published note. Its companion `_coverage.json` joins outline section and evidence IDs, byte ranges, comment dispositions and question attempts.
 - Separate files hold metadata, descriptions, transcripts, comments, threads, OCR and extracted linked pages where applicable. The outline in `<link_id>_outline.json` records sections, exact original byte ranges, selected findings and capture or analysis gaps.
 
 XBook checks the note's URLs and embeds against the run and asks the selected model to review claims against the evidence. A failed review gets one revision. If it still fails, the evidence and debug log remain available without a final note. The model review can miss errors. Use the citations to verify important claims.
@@ -47,6 +48,42 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 ## Verify locally
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
+
+### Check topic coverage (issue #95)
+
+Use stable Rust and Node 24 or newer. Run `npm ci --ignore-scripts` at the
+repository root, then run these commands from `proto1/`.
+
+```sh
+git rev-parse HEAD
+KEEP_COVERAGE=1 node --test tests/coverage.test.mjs
+```
+
+The SHA pins the CLI and the coverage cases, including the permanent
+`sampling-4` fixtures. The test prints paths to disposable reports. Omit
+`KEEP_COVERAGE` to remove them automatically. All inputs, browser actions,
+OCR and model answers come from local fixtures.
+
+1. In `git-full`, open the coverage report and follow the first video topic.
+   The stage-one-file question links to the frame at 10.25s. Check
+   `git add hello.txt` against its pixels and the embed under Findings.
+2. In `git-unreadable`, all four captions are available. The conflict
+   result stays open after an inconclusive inspection and a filtered
+   duplicate. A model pass on the note leaves topic review unchecked.
+3. In `git-partial`, find the missing caption at 00:01:00, the unanalysed
+   byte range and the rejected blank frame. No vision or OCR call was made.
+   In `missing-captions`, the transcript is absent and no seek is attempted.
+4. In `long-sources`, locate both late keys in the transcript and linked
+   page. In `git-replay`, compare 581 timed captions with five samples,
+   30 comment dispositions and the upstream comment limit.
+
+The reports refresh after analysis, sampling and successful publication.
+Ranges use zero-based byte offsets with an exclusive end. The first and last
+timestamps identify observed captions only. An exact wording match does
+not establish attribution. The CLI records frame use from actual embeds.
+Later writers and reviewers can call `record_output` and `record_review`
+by outline section ID before saving the report. A new output resets its
+topic review. Neither operation clears an evidence gap.
 
 ### Check question-driven video sampling (issue #94)
 

@@ -629,6 +629,7 @@ fn stage_fetch_links(state: &mut RunState) -> Result<StageStatus> {
     let resources = fetch_approved_links(state)?;
     let img_total: usize = resources.iter().map(|r| r.images.len()).sum();
     let outline = evidence::prepare(state)?;
+    crate::coverage::build(state, &outline, None)?.save(state)?;
     let analysed = outline.segments.iter().filter(|s| s.analysed).count();
     Ok(StageStatus::Done(format!(
         "{} link(s), {img_total} image(s), {analysed}/{} segments analysed, {} gaps in outline",
@@ -641,8 +642,9 @@ fn stage_fetch_links(state: &mut RunState) -> Result<StageStatus> {
 fn stage_visuals(state: &mut RunState) -> Result<StageStatus> {
     let mut rejected_notes = Vec::new();
     let mut report = String::new();
+    let outline = Outline::read(state)?;
     if state.kind == LinkKind::YouTube {
-        report = crate::sampling::sample(state, &mut rejected_notes)?;
+        report = crate::sampling::sample(state, &outline, &mut rejected_notes)?;
     }
 
     if state.kind == LinkKind::YouTube
@@ -773,6 +775,7 @@ fn stage_visuals(state: &mut RunState) -> Result<StageStatus> {
 
     md.push_str(&report);
     fs::write(state.artifact_path("visuals"), md)?;
+    crate::coverage::build(state, &outline, None)?.save(state)?;
 
     log_debug(
         state,
@@ -794,7 +797,8 @@ fn stage_visuals(state: &mut RunState) -> Result<StageStatus> {
 }
 
 fn stage_synthesize(state: &mut RunState) -> Result<StageStatus> {
-    let (bundle, included_files) = Outline::read(state)?.bundle(state)?;
+    let outline = Outline::read(state)?;
+    let (bundle, included_files) = outline.bundle(state)?;
     let captured_at = Utc::now().format("%Y-%m-%d").to_string();
 
     let prompt = format!(
@@ -849,6 +853,7 @@ Return ONLY the complete Markdown content of `{link_id}_note.md` (starting with 
                     })
                     .collect::<Vec<_>>()
                     .join(" · ");
+                crate::coverage::build(state, &outline, Some(&note))?.save(state)?;
                 let note = format!("{note}\n\n---\n\n**Evidence** · {sources}\n");
                 fs::write(state.artifact_path("note"), &note)?;
                 log_debug(

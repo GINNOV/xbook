@@ -62,7 +62,9 @@ pub struct Progress {
     pub space: bool,
     ledger: Ledger,
     #[serde(default)]
-    frames: dashboard::Frames,
+    pub frames: dashboard::Frames,
+    #[serde(default)]
+    pub questions: Vec<crate::sampling::QuestionRecord>,
 }
 
 #[derive(Debug, Default)]
@@ -113,6 +115,7 @@ impl Supervisor {
                 attempt: RunId::new()?,
                 space: false,
                 frames: Default::default(),
+                questions: vec![],
                 ledger: Ledger::new(
                     profile,
                     0,
@@ -147,6 +150,10 @@ impl Supervisor {
 
     pub fn progress(&self) -> &Progress {
         self.progress.as_ref().unwrap()
+    }
+
+    pub fn questions(&mut self) -> &mut Vec<crate::sampling::QuestionRecord> {
+        &mut self.progress.as_mut().unwrap().questions
     }
 
     pub fn set_space(&mut self, active: bool) -> Result<()> {
