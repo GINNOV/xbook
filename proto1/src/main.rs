@@ -13,6 +13,7 @@ mod model;
 mod pipeline;
 mod profile;
 mod review;
+mod revision;
 mod sampling;
 mod supervisor;
 mod synthesis;
