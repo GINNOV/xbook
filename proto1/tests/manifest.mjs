@@ -1,6 +1,6 @@
 // Input material and independent outcome checks. Only the material reaches the
 // browser. Neither the planner nor the writer receives the answer key.
-export const revision = "evidence-1";
+export const revision = "evidence-2";
 export const profile = {
   name: "offline",
   maxFrames: 5,
@@ -158,9 +158,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       visuals: ["start", "finish"],
       gaps: { stall: "extraction failed" },
       forbidden: ["Sponsor coupon"],
-      known: ["missing:last", "visual:finish"],
-      calls: 4,
-      tokenLimit: 3000,
+      calls: 5,
+      tokenLimit: 3500,
     },
     {
       id: "dated-conflict",

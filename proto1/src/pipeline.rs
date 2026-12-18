@@ -4,7 +4,7 @@ use crate::debug_log::log_debug;
 use crate::fetch::image::{ingest_image, run_tesseract_ocr};
 use crate::fetch::links::fetch_approved_links;
 use crate::fetch::x::ingest_x;
-use crate::fetch::youtube::{extract_youtube_frame, ingest_youtube};
+use crate::fetch::youtube::{FrameStatus, extract_youtube_frame, ingest_youtube};
 use crate::fetch::{dedup_candidates, extract_urls_from_text, is_noise_url, truncate_str};
 use crate::model::{
     AnnotationSpec, CandidateUrl, LinkKind, LinkPlan, RunState, SkippedLink, StageId, StageStatus,
@@ -17,7 +17,7 @@ use regex::Regex;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub fn run_all_stages(state: &mut RunState, progress: &mut dyn FnMut(&RunState)) -> Result<()> {
@@ -695,6 +695,26 @@ struct FrameInspection {
     annotations: Vec<AnnotationSpec>,
 }
 
+fn capture_target(state: &mut RunState, seconds: u64, path: &Path) -> Result<()> {
+    let target = format!("frame-{seconds}");
+    let mut attempts = 0;
+    let mut reason = "Frame budget exhausted";
+    while let Some(wait) = state
+        .jobs
+        .reserve_frame((attempts > 0).then_some(target.as_str()))?
+    {
+        reason = match extract_youtube_frame(state, seconds, path, wait)? {
+            FrameStatus::Captured => return Ok(()),
+            FrameStatus::Stalled => "Video seek timed out",
+            FrameStatus::AdTimeout => "Ad sequence timed out",
+            FrameStatus::Exhausted => anyhow::bail!("Frame recovery exhausted"),
+            FrameStatus::Unavailable => anyhow::bail!("No verified seekable video"),
+        };
+        attempts += 1;
+    }
+    anyhow::bail!("{reason} after {attempts} attempts")
+}
+
 fn stage_visuals(state: &mut RunState) -> Result<StageStatus> {
     let mut rejected_notes: Vec<String> = Vec::new();
 
@@ -769,7 +789,10 @@ Return ONLY valid JSON:
                     let dest = state.assets_dir.join(&fname);
                     let rel_path = format!("assets/{}", fname);
 
-                    if let Err(e) = extract_youtube_frame(state, ts, &dest) {
+                    if let Err(e) = capture_target(state, ts, &dest) {
+                        if state.jobs.cancel != Cancel::Active {
+                            return Err(e);
+                        }
                         log_debug(
                             state,
                             "Ego Lite",
@@ -781,7 +804,7 @@ Return ONLY valid JSON:
                             format_timestamp(ts),
                             e
                         ));
-                        break;
+                        continue;
                     }
 
                     // Visually inspect the extracted frame to confirm it's not a useless talking head / blank slide

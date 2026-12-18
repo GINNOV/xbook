@@ -7,18 +7,13 @@ let task, page, navigation;
 // error and use stopped for the controller's stop-vs-gap decision.
 class Failure extends Error {
   constructor(reason, detail = "") {
-    super(
-      detail && reason !== "frame_unavailable"
-        ? reason + ": " + detail
-        : detail || reason,
-    );
+    super(detail ? reason + ": " + detail : reason);
     this.reason = reason;
     this.stopped = ![
       "unsupported",
       "unavailable",
       "wrong_source",
       "no_primary",
-      "frame_unavailable",
       "invalid_media",
     ].includes(reason);
   }
@@ -148,7 +143,9 @@ async function checkpoint() {
 async function step(method, ...args) {
   await checkpoint();
   if (navigation && (method === "evaluate" || method === "waitForFunction")) {
+    if (action.type === "frame") await assertOwned();
     await inspectPage();
+    if (action.type === "frame") await assertOwned();
     await checkpoint();
   }
   return page[method](...args);
@@ -367,93 +364,175 @@ async function youtube() {
   return video;
 }
 
-async function frame() {
-  // A pre-roll can share the content's video element. Wait for the requested
-  // recording and verify duration before and after the seek.
-  await step("evaluate", () => {
-    const v = document.querySelector("ytd-watch-flexy video");
-    if (v && v.paused && document.querySelector(".ad-showing")) {
-      v.muted = true;
-      v.play().catch(() => {});
+// Runs in the page. Inspect and act in one turn so a mid-roll cannot
+// replace the content between the readiness check and drawImage.
+function probeFrame({ id, duration, seconds, sought, allowAd }) {
+  const root = document.querySelector("ytd-watch-flexy");
+  const videos = document.querySelectorAll("ytd-watch-flexy video");
+  if ((root && root.getAttribute("video-id") !== id) || videos.length > 1)
+    return { status: "unavailable" };
+  const v = videos[0];
+  const player = v?.closest("#movie_player");
+  const ad = document.querySelector(".ad-showing, .ad-interrupting");
+  const offered = Symbol.for("xbook.skipOffer");
+  if (ad) {
+    if (allowAd && player?.contains(ad)) {
+      const controls = player.querySelectorAll(
+        ".ytp-ad-module button:is(.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern)",
+      );
+      const control = [...controls].find((button) => {
+        if (
+          button.closest(
+            "a, [href], [role=link], form, [form], [formaction], [disabled], [aria-disabled=true], [hidden], [aria-hidden=true], [inert]",
+          ) ||
+          button.querySelector("a, [href], [role=link]") ||
+          !button.matches(":enabled") ||
+          !button.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          })
+        )
+          return false;
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return (
+          width > 0 &&
+          height > 0 &&
+          button.contains(
+            document.elementFromPoint(x + width / 2, y + height / 2),
+          )
+        );
+      });
+      // One offer can stay visible across probes and even a retry.
+      if (!control) delete player[offered];
+      if (control && player[offered] !== control) {
+        player[offered] = control;
+        control.click();
+      } else if (v.paused) {
+        v.muted = true;
+        v.play().catch(() => {});
+      }
     }
-  });
-  const valid = await until(
-    ({ id, seconds, duration }) => {
-      const v = document.querySelector("ytd-watch-flexy video");
-      return (
-        document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") ===
-          id &&
-        !document.querySelector(".ad-showing, .ad-interrupting") &&
-        v?.readyState >= 2 &&
-        Number.isFinite(v.duration) &&
-        v.duration > seconds &&
-        (!duration || Math.abs(v.duration - duration) < 3)
-      );
-    },
-    action,
-    45000,
-  );
-  if (!valid)
-    throw new Failure(
-      "frame_unavailable",
-      "No seekable video frame available (ad, gated or live video).",
-    );
-  await step(
-    "evaluate",
-    (seconds) => {
-      const v = document.querySelector("ytd-watch-flexy video");
-      v.pause();
-      v.currentTime = seconds;
-    },
-    action.seconds,
-  );
+    return { status: "ad" };
+  }
+  if (player) delete player[offered];
+  if (!duration || v?.error) return { status: "unavailable" };
+  if (!v || !v.readyState) return { status: "loading" };
   if (
-    !(await until((seconds) => {
-      const v = document.querySelector("ytd-watch-flexy video");
-      return (
-        !v.seeking &&
-        v.readyState >= 2 &&
-        Math.abs(v.currentTime - seconds) < 0.5
-      );
-    }, action.seconds))
+    !Number.isFinite(v.duration) ||
+    v.duration <= seconds ||
+    Math.abs(v.duration - duration) >= 3
   )
-    throw new Failure("frame_unavailable", "Video seek timed out");
-  const data = await step(
-    "evaluate",
-    ({ id, seconds, duration }) => {
-      const v = document.querySelector("ytd-watch-flexy video");
+    return { status: "unavailable" };
+  if (!sought) {
+    v.muted = true;
+    v.pause();
+    try {
+      v.currentTime = seconds;
+    } catch {
+      return { status: "unavailable" };
+    }
+    return { status: "seeking" };
+  }
+  const actual = v.currentTime;
+  const distance = Math.abs(actual - seconds);
+  if (
+    v.seeking ||
+    v.readyState < 2 ||
+    !v.videoWidth ||
+    !v.videoHeight ||
+    !Number.isFinite(actual) ||
+    distance > 0.5
+  ) {
+    let buffered = 0;
+    for (let i = 0; i < v.buffered.length; i++) {
+      if (v.buffered.start(i) <= seconds)
+        buffered = Math.max(buffered, v.buffered.end(i));
+    }
+    return { status: "buffering", buffered, distance, ready: v.readyState };
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(1600, v.videoWidth);
+  canvas.height = (canvas.width * v.videoHeight) / v.videoWidth;
+  try {
+    canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+    return {
+      status: "captured",
+      actual,
+      data: canvas.toDataURL("image/jpeg", 0.9).split(",")[1],
+    };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+async function frame() {
+  const { id, seconds, duration, recoveryMs } = action;
+  let sought = false;
+  let adSince, waitingSince;
+  let lastProgress = performance.now();
+  let nearest = Infinity,
+    buffered = 0,
+    ready = 0;
+  const spent = () =>
+    waitingSince === undefined
+      ? 0
+      : Math.min(recoveryMs, Math.ceil(performance.now() - waitingSince));
+  const result = (status, actual) => ({ status, actual, wait_ms: spent() });
+
+  for (;;) {
+    await emit("heartbeat");
+    const probe = await step("evaluate", probeFrame, {
+      id,
+      seconds,
+      duration,
+      sought,
+      allowAd: spent() < recoveryMs,
+    });
+    const now = performance.now();
+    if (probe.status === "captured") {
+      await checkpoint();
+      await assertOwned();
+      await fs.writeFile(action.path, Buffer.from(probe.data, "base64"), {
+        flag: "wx",
+        mode: 0o600,
+      });
+      return result("captured", probe.actual);
+    }
+    if (probe.status === "unavailable") return result("unavailable");
+    if (probe.status === "ad") {
+      adSince ??= now;
+      sought = false;
+      nearest = Infinity;
+      ready = buffered = 0;
+    } else {
+      if (adSince !== undefined || probe.status === "seeking")
+        lastProgress = now;
+      adSince = undefined;
+      if (probe.status === "seeking") {
+        sought = true;
+        continue;
+      }
       if (
-        document.querySelectorAll("ytd-watch-flexy video").length !== 1 ||
-        document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") !==
-          id ||
-        !v ||
-        v.seeking ||
-        v.readyState < 2 ||
-        !v.videoWidth ||
-        !v.videoHeight ||
-        !Number.isFinite(v.duration) ||
-        v.duration <= seconds ||
-        (duration && Math.abs(v.duration - duration) >= 3) ||
-        document.querySelector(".ad-showing, .ad-interrupting") ||
-        Math.abs(v.currentTime - seconds) >= 0.5
-      )
-        return null;
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.min(1600, v.videoWidth);
-      canvas.height = (canvas.width * v.videoHeight) / v.videoWidth;
-      canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
-    },
-    action,
-  );
-  if (!data)
-    throw new Failure(
-      "frame_unavailable",
-      "No verified frame at requested timestamp",
-    );
-  await checkpoint();
-  await fs.writeFile(action.path, Buffer.from(data, "base64"));
-  return true;
+        probe.status === "buffering" &&
+        (probe.distance < nearest ||
+          probe.buffered > buffered ||
+          probe.ready > ready)
+      ) {
+        nearest = Math.min(nearest, probe.distance);
+        buffered = Math.max(buffered, probe.buffered);
+        ready = Math.max(ready, probe.ready);
+        lastProgress = now;
+      }
+    }
+    waitingSince ??= now;
+    const deadline =
+      adSince === undefined ? lastProgress + 10000 : adSince + 45000;
+    const wait = Math.min(250, deadline - now, recoveryMs - spent());
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (performance.now() >= deadline)
+      return result(adSince === undefined ? "stalled" : "ad_timeout");
+    if (spent() >= recoveryMs) return result("exhausted");
+  }
 }
 
 async function xPost() {
@@ -781,7 +860,7 @@ async function capture() {
   const adapter = { x: xPost, youtube, frame, image, resource };
   if (!Object.hasOwn(adapter, action.type)) throw new Failure("unsupported");
   navigation = await navigate();
-  if (action.type === "youtube" || action.type === "frame") {
+  if (action.type === "youtube") {
     await step("evaluate", () => {
       const video = document.querySelector("ytd-watch-flexy video");
       if (video) {
@@ -806,6 +885,7 @@ try {
   await checkpoint();
   await assertOwned();
   await inspectPage(true);
+  if (action.type === "frame") await assertOwned();
   await checkpoint();
   await emit("saved", { value: result });
   await checkpoint();

@@ -135,20 +135,24 @@ impl Supervisor {
         format!("XBook {}", String::from(self.progress().run))
     }
 
-    pub fn read<T: DeserializeOwned>(
+    pub fn read<T: DeserializeOwned>(&mut self, run: &Path, url: &str, action: Value) -> Result<T> {
+        let (response, _) = self.capture(run, url, action)?;
+        Ok(response)
+    }
+
+    pub(super) fn capture<T: DeserializeOwned>(
         &mut self,
         run: &Path,
         url: &str,
         mut action: Value,
-    ) -> Result<T> {
+    ) -> Result<(T, Exchange)> {
         ensure!(
             public_url(url),
             "Expected a public HTTP(S) link without credentials or a custom port"
         );
         let operation = self.dispatch()?;
         let exchange = Exchange::new(run, self.progress().run, operation)?;
-        let destination = action["path"].as_str().map(std::path::PathBuf::from);
-        if destination.is_some() {
+        if action["type"] == "image" || action["type"] == "frame" {
             action["path"] = json!(exchange.media());
         }
         let create = !self.progress().space;
@@ -194,17 +198,15 @@ impl Supervisor {
         self.cancel = Cancel::Active;
         let response = serde_json::from_value(round.saved.context("Missing capture")?)?;
         self.gate()?;
-        if let Some(path) = destination {
-            fs::copy(round.exchange.media(), path)?;
-        }
-        Ok(response)
+        Ok((response, round.exchange))
     }
 
     pub fn image(&mut self, url: &str, dest: &Path) -> Result<usize> {
         let assets = fs::canonicalize(dest.parent().context("missing assets directory")?)?;
         let path = assets.join(dest.file_name().context("missing filename")?);
         let run = assets.parent().context("missing run directory")?;
-        let bytes = self.read(run, url, json!({"type":"image","path":path}))?;
+        let (bytes, exchange) = self.capture(run, url, json!({"type":"image"}))?;
+        fs::copy(exchange.media(), &path)?;
         let valid = image::ImageReader::open(&path)?
             .with_guessed_format()?
             .into_dimensions();

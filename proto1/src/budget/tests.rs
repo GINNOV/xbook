@@ -357,3 +357,38 @@ fn restored_inflight_work_keeps_its_charge_and_blocks_early_review() {
     assert!(!l.reviewed());
     assert_eq!(l.usage().calls, 3);
 }
+
+#[test]
+fn frame_waits_and_retries_survive_restart_without_blocking_healthy_probes() {
+    let mut ledger = Ledger::new(Profile::Quick, 0, CALL, ZERO);
+    let initial = ledger.reserve_frame(ZERO, None).unwrap();
+    assert_eq!(initial, Duration::from_secs(60));
+    ledger.settle_frame(initial, Duration::from_secs(10));
+    let retry = ledger.reserve_frame(ZERO, Some("502")).unwrap();
+    assert_eq!(retry, Duration::from_secs(50));
+    ledger.settle_frame(retry, Duration::from_secs(45));
+    let mut resumed = restore(&ledger);
+    resumed.resume(Profile::Quick, ZERO).unwrap();
+    assert_eq!(
+        resumed.reserve_frame(ZERO, Some("502")),
+        Err(Denied::SkipOptional)
+    );
+    assert_eq!(
+        resumed.reserve_frame(ZERO, None),
+        Ok(Duration::from_secs(5))
+    );
+    // A crash before settlement must not grant the reserved wait again.
+    let mut interrupted = restore(&resumed);
+    interrupted.resume(Profile::Quick, ZERO).unwrap();
+    assert_eq!(
+        interrupted.reserve_frame(ZERO, Some("681")),
+        Err(Denied::SkipOptional)
+    );
+    assert_eq!(interrupted.reserve_frame(ZERO, None), Ok(ZERO));
+    let mut near_limit = Ledger::new(Profile::Quick, 0, CALL, ZERO);
+    let now = Profile::Quick.limits().active - Duration::from_millis(100);
+    assert_eq!(
+        near_limit.reserve_frame(now, None),
+        Ok(Duration::from_millis(100))
+    );
+}

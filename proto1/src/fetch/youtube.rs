@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 struct Comment {
@@ -161,14 +162,66 @@ fn save_evidence(
     })
 }
 
-pub fn extract_youtube_frame(state: &mut RunState, seconds: u64, path: &Path) -> Result<()> {
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameStatus {
+    Captured,
+    Stalled,
+    AdTimeout,
+    Exhausted,
+    Unavailable,
+}
+
+#[derive(Deserialize)]
+struct FrameResult {
+    status: FrameStatus,
+    wait_ms: u64,
+    actual: Option<f64>,
+}
+
+pub fn extract_youtube_frame(
+    state: &mut RunState,
+    seconds: u64,
+    path: &Path,
+    reserved: Duration,
+) -> Result<FrameStatus> {
     let id = video_id(state)?;
     let url = format!("https://www.youtube.com/watch?v={id}");
-    let _: bool = state.jobs.read(
+    let start = Instant::now();
+    let result = state.jobs.capture::<FrameResult>(
         &state.run_dir,
         &url,
-        json!({"type":"frame","id":id,"seconds":seconds,"duration":state.duration_sec,"path":std::path::absolute(path)?}),
-    )?;
-    image::image_dimensions(path).context("Unreadable video frame")?;
-    Ok(())
+        json!({"type":"frame","id":id,"seconds":seconds,"duration":state.duration_sec,"recoveryMs":reserved.as_millis()}),
+    );
+    // Failed or cancelled children cannot provide a trusted wait receipt.
+    let spent = match &result {
+        Ok((frame, _)) => Duration::from_millis(frame.wait_ms),
+        Err(_) => start.elapsed(),
+    };
+    state.jobs.settle_frame(reserved, spent)?;
+    let (frame, exchange) = result?;
+    anyhow::ensure!(spent <= reserved, "Invalid recovery duration");
+    if matches!(frame.status, FrameStatus::Captured) {
+        let actual = frame.actual.context("Missing frame time")?;
+        anyhow::ensure!((actual - seconds as f64).abs() <= 0.5, "Wrong frame time");
+        image::ImageReader::open(exchange.media())?
+            .with_guessed_format()?
+            .decode()
+            .context("Unreadable video frame")?;
+        state.jobs.gate()?;
+        fs::copy(exchange.media(), path)?;
+    }
+    let actual = frame
+        .actual
+        .map_or_else(|| "unknown".into(), |t| format!("{t:.2}s"));
+    log_debug(
+        state,
+        "Ego Lite",
+        "Frame attempt",
+        format!(
+            "Target {seconds}s, actual {actual}, {:?}, recovery {}ms",
+            frame.status, frame.wait_ms
+        ),
+    );
+    Ok(frame.status)
 }

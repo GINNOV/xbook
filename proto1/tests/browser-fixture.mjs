@@ -1,7 +1,8 @@
 // Run the actual Ego Lite script against synthetic DOMs without any network.
+import { installPlayer } from "./player-fixture.mjs";
 import { navigationFixture } from "./navigation-fixture.mjs";
 import { JSDOM } from "jsdom";
-import { appendFileSync, readFileSync, existsSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const source = process.env.BENCHMARK
@@ -11,15 +12,20 @@ function timing(stage, ms) {
   if (source) appendFileSync("metrics", JSON.stringify({ stage, ms }) + "\n");
 }
 
-const ads =
-  source?.ads &&
-  (!existsSync("rounds") ||
-    !readFileSync("rounds", "utf8").includes("ad-showing"));
-const input = readFileSync(0, "utf8");
+const raw = readFileSync(0, "utf8");
+const request = raw.match(/^const request = (.*);/);
+const action = request && JSON.parse(request[1]).action;
+const input =
+  action?.type === "frame"
+    ? "const performance = {now: () => globalThis.frameClock.now()}; const setTimeout = (...args) => globalThis.frameClock.sleep(...args);\n" +
+      raw
+    : raw;
 const log = (line) => appendFileSync("rounds", line + "\n");
 function task(name) {
   return {
-    ownership: "agent",
+    get ownership() {
+      return globalThis.lostOwnership ? "reader" : "agent";
+    },
     tabs: () => [{ label: "p1", openedBy: "agent" }],
     page(label) {
       assert.equal(label, "p1");
@@ -56,6 +62,7 @@ function segment(seconds, text) {
 }
 
 function transcript() {
+  if (process.env.PLAYER) return segment(0, "Demo");
   if (source?.rows)
     return source.rows
       .map(({ seconds, text }) => segment(seconds, text))
@@ -75,51 +82,8 @@ function transcript() {
   }).join("");
 }
 
-function installPlayer(window) {
-  const video = window.document.querySelector("video");
-  let time = 0;
-  if (ads) {
-    video.className = "ad-showing";
-    video.play = async () => {};
-  }
-  video.pause = () => {};
-  Object.defineProperties(video, {
-    duration: { value: duration },
-    readyState: { value: 4 },
-    videoWidth: { value: 16 },
-    videoHeight: { value: 9 },
-    currentTime: {
-      get: () => time,
-      set(seconds) {
-        time = seconds;
-        log("seek " + seconds);
-        if (video.className) log("ad seek");
-      },
-    },
-    seeking: {
-      get: () =>
-        time === Number(process.env.STUCK_AT) ||
-        source?.rows?.some(
-          (row) => row.seconds === time && row.image === "stall",
-        ),
-    },
-  });
-  const canvas = window.HTMLCanvasElement.prototype;
-  canvas.getContext = () => ({
-    drawImage(source) {
-      assert.equal(source, video);
-    },
-  });
-  canvas.toDataURL = (type) => {
-    assert.equal(type, "image/jpeg");
-    const bytes = readFileSync(video.className ? "ad.jpg" : time + ".jpg");
-    log("captured " + time);
-    return "data:image/jpeg;base64," + bytes.toString("base64");
-  };
-}
-
 let current;
-let stalledSeek;
+let evaluate = (fn, arg) => fn(arg);
 const page = {
   async render(url) {
     log(url);
@@ -172,7 +136,7 @@ const page = {
           .join(" ") +
         "</yt-attributed-string></div>" +
         (replay || source?.rows
-          ? '<meta itemprop="duration" content="PT1H8M30S"><video></video>' +
+          ? '<meta itemprop="duration" content="PT1H8M30S"><div id="movie_player"><video></video><div class="ytp-ad-module"></div></div>' +
             transcript()
           : '<transcript-segment-view-model><div aria-hidden="true">0:01</div><span role="text">Example</span></transcript-segment-view-model>') +
         "<ytd-comments>" +
@@ -192,7 +156,8 @@ const page = {
       html = `<main>Navigation<article>Real documentation ${url} https://deeper.example.org/</article>Other text</main>`;
     }
     const { window } = new JSDOM("<main>" + html + "</main>", { url });
-    if (window.document.querySelector("video")) installPlayer(window);
+    if (window.document.querySelector("video"))
+      evaluate = installPlayer(window, action, source, log, timing);
     Object.defineProperty(window.HTMLElement.prototype, "innerText", {
       get() {
         return this.textContent;
@@ -210,31 +175,9 @@ const page = {
   },
   url: () => current,
   snapshot: () => "",
-  evaluate: (fn, arg) => fn(arg),
+  evaluate: (fn, arg) => evaluate(fn, arg),
   waitForFunction(fn, arg) {
-    const video = document.querySelector("video");
-    if (ads && arg?.type === "frame") {
-      const start = performance.now();
-      for (const ad of ["ad-showing", "ad-interrupting"]) {
-        video.className = ad;
-        log(ad);
-        if (fn(arg)) break;
-        video.className = "";
-      }
-      timing("adWait", performance.now() - start);
-    }
-    const start = performance.now();
-    const ready = fn(arg);
-    if (video && typeof arg === "number" && video.currentTime === arg)
-      timing("seek", performance.now() - start);
-    if (!ready) {
-      // One stalled seek now spans several short readiness checks.
-      if (video?.seeking && stalledSeek !== arg) {
-        stalledSeek = arg;
-        log("timeout " + arg);
-      }
-      throw Error("timeout");
-    }
+    if (!fn(arg)) throw Error("timeout");
   },
 };
 navigationFixture(page);
