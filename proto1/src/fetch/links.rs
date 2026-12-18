@@ -4,7 +4,7 @@ use crate::evidence::{
     Gap, Outline,
     research::{Decision, Media, Visit},
 };
-use crate::model::{RunState, VisualAsset, extract_x_status_id, extract_youtube_id};
+use crate::model::{PlannedLink, RunState, VisualAsset, extract_x_status_id, extract_youtube_id};
 use anyhow::Result;
 use chrono::Utc;
 use serde::Deserialize;
@@ -32,15 +32,78 @@ fn identity(raw: &str) -> Option<String> {
 }
 
 pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Result<()> {
+    let roots = state
+        .link_plan
+        .pursue
+        .clone()
+        .into_iter()
+        .map(|plan| (plan, None))
+        .collect();
+    visit_links(state, outline, roots)
+}
+
+pub fn retry_missing(state: &mut RunState, outline: &mut Outline) -> Result<()> {
+    if state.budget.max_links == 0 {
+        return Ok(());
+    }
+    let roots = outline
+        .research
+        .iter()
+        .filter(|v| v.resolved_url.is_none())
+        .map(|v| {
+            (
+                PlannedLink {
+                    url: v.original_url.clone(),
+                    reason: String::new(),
+                    primary: v.primary
+                        || state
+                            .link_plan
+                            .pursue
+                            .iter()
+                            .any(|p| p.url == v.original_url && p.primary),
+                    historical: v.historical.clone(),
+                    audience: Some(v.audience.clone()),
+                    what_to_extract: v.question.clone(),
+                },
+                Some(v.id),
+            )
+        })
+        .collect();
+    visit_links(state, outline, roots)
+}
+
+fn visit_links(
+    state: &mut RunState,
+    outline: &mut Outline,
+    roots: Vec<(PlannedLink, Option<usize>)>,
+) -> Result<()> {
+    if roots.is_empty() && !outline.research.is_empty() {
+        return Ok(());
+    }
     let mut seen: HashSet<_> = identity(&state.input).into_iter().collect();
+    seen.extend(
+        outline
+            .research
+            .iter()
+            .filter_map(|v| identity(v.resolved_url.as_ref()?)),
+    );
     let mut answered = HashSet::new();
-    let mut md = String::new();
+    let mut md = if outline.research.is_empty() {
+        String::new()
+    } else {
+        fs::read_to_string(state.artifact_path("linked_resources"))?
+    };
     let cap = state.budget.max_links;
     let depth_limit = state.budget.profile.limits().depth;
-    'roots: for root in state.link_plan.pursue.clone() {
+    'roots: for (root, retry) in roots {
         let mut planned = root;
-        let mut parent = 0;
-        for depth in 1..=depth_limit {
+        let (mut parent, start) = retry
+            .map(|id| {
+                let v = &outline.research[id - 1];
+                (v.parent, v.depth)
+            })
+            .unwrap_or((0, 1));
+        for depth in start..=depth_limit {
             let question = planned.what_to_extract.trim().to_owned();
             let Some(key) = identity(&planned.url) else {
                 break;
@@ -48,7 +111,7 @@ pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Resu
             if question.is_empty() || answered.contains(&question) || !seen.insert(key.clone()) {
                 break;
             }
-            if outline.research.len() >= cap {
+            if retry.is_none() && outline.research.len() >= cap {
                 outline
                     .gaps
                     .push(Gap::ExtractionLimit(format!("Page limit ({cap})")));
@@ -57,7 +120,7 @@ pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Resu
                 }
                 break 'roots;
             }
-            let id = outline.research.len() + 1;
+            let id = retry.unwrap_or(outline.research.len() + 1);
             let mut visit = Visit {
                 id,
                 parent,
@@ -73,8 +136,13 @@ pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Resu
                 retries: 0,
                 elapsed_ms: 0,
                 stop: String::new(),
+                content: None,
+                primary: planned.primary,
             };
             let Some(page) = attempt(state, &key, &mut visit)? else {
+                if retry.is_some() {
+                    break;
+                }
                 outline.gaps.push(Gap::Unavailable(format!("Link #{id}")));
                 outline.research.push(visit);
                 break;
@@ -83,9 +151,17 @@ pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Resu
             if identity(&page.url)
                 .is_none_or(|final_key| final_key != key && !seen.insert(final_key))
             {
+                if retry.is_some() {
+                    break;
+                }
                 visit.stop = "duplicate destination".into();
                 outline.research.push(visit);
                 break;
+            }
+            if retry.is_some() {
+                outline
+                    .gaps
+                    .retain(|g| !matches!(g, Gap::Unavailable(s) if *s == format!("Link #{id}")));
             }
             if page.hidden {
                 outline.gaps.push(Gap::HiddenSection(format!("Link #{id}")));
@@ -117,7 +193,9 @@ pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Resu
                 answered.insert(visit.question.clone());
                 "adequate evidence"
             } else if let Some(target) = next {
-                if depth >= depth_limit {
+                if retry.is_some() {
+                    "additional research needs refresh"
+                } else if depth >= depth_limit {
                     "depth limit"
                 } else if identity(&target.url).is_none_or(|key| seen.contains(&key)) {
                     "duplicate or excluded"
@@ -137,7 +215,11 @@ pub fn fetch_approved_links(state: &mut RunState, outline: &mut Outline) -> Resu
                     .gaps
                     .push(Gap::Unavailable(format!("Link #{id}: {}", visit.stop)));
             }
-            outline.research.push(visit);
+            if retry.is_some() {
+                outline.research[id - 1] = visit;
+            } else {
+                outline.research.push(visit);
+            }
             break;
         }
     }

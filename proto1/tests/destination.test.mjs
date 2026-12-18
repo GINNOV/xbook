@@ -222,7 +222,18 @@ test("root-1 · stored defaults reach CLI and TUI, only one outside image enters
     /Profile Deep/,
   );
   assert.match(f.ok(["tui", f.image], {}, "1\nq\n"), /Quick/);
-  assert.match(f.ok(["run", "--max-links", "0", f.image]), /Profile Quick/);
+  const runsBeforeRepeat = readdirSync(f.runs);
+  const requestsBeforeRepeat = readFileSync(f.log, "utf8");
+  assert.match(
+    f.fails(["run", "--max-links", "0", f.image]),
+    /Choose --repeat ACTION\. No capture started/,
+  );
+  assert.deepEqual(readdirSync(f.runs), runsBeforeRepeat);
+  assert.equal(readFileSync(f.log, "utf8"), requestsBeforeRepeat);
+  assert.match(
+    f.ok(["run", "--repeat", "refresh", "--max-links", "0", f.image]),
+    /Profile Quick/,
+  );
   const requests = readFileSync(f.log, "utf8");
   assert.match(requests, /WORKED EXAMPLE 101/);
   assert.doesNotMatch(requests, /SIBLING SENTINEL|unrelated|chosen 🖼/);

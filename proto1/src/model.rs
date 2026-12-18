@@ -262,6 +262,12 @@ pub struct RunState {
     pub settings: crate::ai::Settings,
     #[serde(default)]
     pub lesson_goal: String,
+    #[serde(default)]
+    pub captured_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub reuse: Option<crate::repeat::Reuse>,
+    #[serde(default)]
+    pub replace: Option<crate::repeat::Baseline>,
     pub budget: BudgetConfig,
     pub extra_urls: Vec<String>,
     pub extra_notes: Vec<String>,
@@ -271,6 +277,8 @@ pub struct RunState {
     pub stages: Vec<(StageId, StageStatus)>,
     pub candidates: Vec<CandidateUrl>,
     pub link_plan: LinkPlan,
+    #[serde(default)]
+    pub refresh_links: Vec<PlannedLink>,
     pub visuals: Vec<VisualAsset>,
     pub debug_entries: Vec<DebugEntry>,
     #[serde(default)]
@@ -308,6 +316,9 @@ impl RunState {
             backend,
             settings: Default::default(),
             lesson_goal: String::new(),
+            captured_at: None,
+            reuse: None,
+            replace: None,
             budget,
             extra_urls: Vec::new(),
             extra_notes: Vec::new(),
@@ -317,6 +328,7 @@ impl RunState {
             stages,
             candidates: Vec::new(),
             link_plan: LinkPlan::default(),
+            refresh_links: vec![],
             visuals: Vec::new(),
             debug_entries: Vec::new(),
             capture_gaps: Vec::new(),
@@ -682,7 +694,7 @@ pub mod v1 {
     }
 
     impl SourceId {
-        fn bookmark(input: &str) -> Option<Self> {
+        pub fn bookmark(input: &str) -> Option<Self> {
             extract_youtube_id(input)
                 .map(Self::YouTube)
                 .or_else(|| extract_x_status_id(input).map(Self::X))

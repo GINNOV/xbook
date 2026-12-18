@@ -27,6 +27,37 @@ pub struct Checked {
     pub correction: Option<String>,
 }
 
+pub fn prior(section: &SectionDraft, report: &Review, i: usize) -> Result<Checked> {
+    let hash = ContentHash::of(section.body().as_bytes());
+    ensure!(
+        report.section_hashes.get(i) == Some(&(section.section.section_id, hash.clone()))
+            && report.decision != Decision::Withheld
+            && report.factual.passed()
+            && report.educational.passed()
+            && !section.claims.is_empty()
+            && section.claims.iter().all(|claim| {
+                let mut supported = claim.clone();
+                supported.verdict = Verdict::Supported;
+                report.claims.contains(&supported)
+            }),
+        "Missing or stale prior review"
+    );
+    let reused = || Pass {
+        observations: vec![format!(
+            "Unchanged section {} · verified review {}",
+            i + 1,
+            String::from(report.revision_id)
+        )],
+        ..Pass::default()
+    };
+    Ok(Checked {
+        hash,
+        factual: reused(),
+        educational: reused(),
+        correction: None,
+    })
+}
+
 fn evaluate(raw: &str, section: &SectionDraft, text: &str) -> Result<Checked> {
     ensure!(raw.len() <= 8192, "Oversized assessment");
     let answer: Answer = serde_json::from_str(raw).context("Incomplete independent review")?;
@@ -119,8 +150,17 @@ pub fn check(
                 .find(|&&i| records[i].citation == *citation)
                 .context("Citation changed")?;
             let selection = &records[i];
+            let run = selection.record.fields().capture.run_id;
+            ensure!(
+                run == state.jobs.progress().run
+                    || state
+                        .reuse
+                        .as_ref()
+                        .is_some_and(|r| r.captures.contains(&run)),
+                "Unverified capture run"
+            );
             grounding::validate_capture(
-                state.jobs.progress().run,
+                run,
                 &source,
                 &section.section,
                 &selection.record,

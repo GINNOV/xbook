@@ -142,6 +142,7 @@ test("direct paths use the selected ledger, preserve flags, zero caps and no lin
         "run",
         "-b",
         "codex",
+        ...(goal === "unsure" ? [] : ["--repeat", "refresh"]),
         "--goal",
         goal,
         "--note",
@@ -173,7 +174,9 @@ test("direct paths use the selected ledger, preserve flags, zero caps and no lin
     /Choose quick/,
   );
   assert.match(
-    await f.start(["run", "--extra-url", video, video]).end("", 1),
+    await f
+      .start(["run", "--repeat", "refresh", "--extra-url", video, video])
+      .end("", 1),
     /additional X posts/,
   );
 });

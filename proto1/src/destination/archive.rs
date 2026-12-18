@@ -2,6 +2,7 @@
 mod delivery;
 mod import;
 mod lookup;
+pub mod repeat;
 
 use super::{Destination, Directory};
 use crate::model::v1::{

@@ -25,6 +25,62 @@ To skip the prompts, pass the bookmark directly.
 
 The launcher uses Cargo and the existing Rust prototype. You can also run `cargo run -- run "<bookmark>"` from this directory. The interactive view lets you change the AI backend with `b`, add context with `x` or run individual stages with `1` through `6`.
 
+## Return to a bookmark
+
+Paste the bookmark again and press Enter. For a completed lesson, the
+launcher shows the current path, revision and original check time before
+asking what to do. In scripts use `./proto1/note --repeat ACTION <bookmark>`.
+Omitting the action lists the choices and stops. A new bookmark still runs
+normally. Use `--goal "focus on setup"` or the menu's `g` for one run only.
+
+| Action | Work allowed |
+| --- | --- |
+| Open · `open` | Read in the terminal or print the note path. No browser, model or new run. |
+| Improve from evidence · `improve` | Redraft and review from the verified private checkpoint. No browser. Origin, retrieval and verification dates stay unchanged. |
+| Retry gaps · `retry` | Retry failed analysis, unavailable pages, missing captions or failed frame seeks. Rewrite affected sections and review them and their dependent successors. Keep successful captures. |
+| Refresh · `refresh` | Capture the origin again and revisit supplementary links under the chosen profile and caps. The old evidence stays in history. |
+| Create a separate version · `separate` | Draft and review from saved evidence without browsing. A published lesson gets a new lesson ID and revision in Inbox. |
+
+YouTube and X aliases resolve by source ID. Published images also match by
+content. Published notes can move anywhere under Inbox or Knowledge.
+Use `--lesson LESSON_ID` to choose between published versions. An unpublished
+run stays local. A published update uses the same checks as `publish`, keeping
+the old snapshot in Research. Personal headings and their contents survive
+a safe update. Generated edits or concurrent changes leave a proposal in
+Research. An unidentified or ambiguous note stops the action.
+
+Keep the private run for evidence reuse. Missing or changed evidence never
+triggers an automatic capture. A retry leaves unresolved restrictions, policy
+limits and conflicts visible. Older linked excerpts without a recorded page
+boundary need Refresh. A model provider may require connectivity even when
+the source browser stays offline.
+
+### Check repeat actions (issue #105)
+
+Use stable Rust, Node 24 or newer and `npm ci --ignore-scripts` at the
+repository root. These commands exercise the pinned binary with synthetic
+roots, browser scripts and model stand-ins. No setup or accounts are needed.
+
+```sh
+git rev-parse HEAD
+./proto1/note --help
+KEEP_REPEAT=1 node --test proto1/tests/repeat.test.mjs
+```
+
+The Git revision pins the CLI and the `repeat-1` fixture. Omit `KEEP_REPEAT`
+for automatic cleanup. Inspect only the printed temporary roots.
+
+1. In the first root, compare the X post and mobile Twitter alias. Open finds
+   `Knowledge/Moved.md` without any calls. Improve records only write and
+   review. Compare the first two archive check times and the personal tail.
+2. Retry requests only the missing install page. Refresh checks the origin,
+   manual and install page. Separate produces a different Inbox note. Compare
+   the five revision IDs in the trace and the original Research hashes.
+3. Check that concurrent and generated edits produce proposals, rejected
+   reviews leave no update and damaged checkpoints make no provider calls.
+   The remaining cases check an unchanged section, linked analysis, missing
+   captions, a single failed frame and an image renamed on disk.
+
 ## What you need
 
 - Rust stable with Cargo, plus Ego Lite with `ego-browser` available. Check `ego-browser skill` if the browser cannot start.
@@ -402,8 +458,8 @@ shows the latest observations and published evidence, including while paused.
 Chapter names come from timestamped description lines. Unknown player data
 stays unknown. The plan is the latest sample, attempts include repeated seeks,
 and retained and embedded counts refer only to published video frames.
-A repeat input gets a new folder. Use `resume <folder>` at the menu to verify
-an earlier checkpoint instead. Image input labels identify paths or URLs only.
+Choose a repeat action for completed notes. Use `resume <folder>` at the menu
+to verify an interrupted checkpoint. Image input labels identify paths or URLs only.
 
 ### Check pause, stop and restart (issue #87)
 

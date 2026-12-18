@@ -34,6 +34,7 @@ pub(super) struct Spec {
 pub(super) struct Draft {
     pub archive: Archive,
     pub assets: BTreeMap<String, Vec<u8>>,
+    pub baseline: Option<repeat::Baseline>,
     pub evidence: BTreeMap<String, Vec<u8>>,
 }
 
@@ -329,6 +330,7 @@ pub(super) fn prepare(
         evidence.insert(file, text.into_bytes());
     }
     Ok(Draft {
+        baseline: None,
         archive,
         assets,
         evidence,
@@ -344,7 +346,7 @@ pub(super) fn reviewed(input: &Directory, prefix: &str, lesson: Option<LessonId>
         review::{Decision, Review},
     };
     let mut checkpoint = input.reader(".resume.json")?;
-    let captured_at = checkpoint.metadata()?.modified()?.into();
+    let modified = checkpoint.metadata()?.modified()?;
     let mut raw = vec![];
     checkpoint.read_to_end(&mut raw)?;
     let (_, run_id, state, files): (V1, RunId, RunState, BTreeMap<String, ContentHash>) =
@@ -401,7 +403,7 @@ pub(super) fn reviewed(input: &Directory, prefix: &str, lesson: Option<LessonId>
     let spec = Spec {
         link_id: id.clone(),
         source: state.input.starts_with("http").then_some(state.input),
-        captured_at,
+        captured_at: state.captured_at.unwrap_or_else(|| modified.into()),
         lesson_id: lesson.unwrap_or(String::from(run_id).try_into()?),
         revision: draft.revision_id,
         run_id,
@@ -425,6 +427,7 @@ pub(super) fn reviewed(input: &Directory, prefix: &str, lesson: Option<LessonId>
             .collect(),
     };
     let mut result = prepare(input, spec, prefix, Some(&files))?;
+    result.baseline = state.replace;
     let rev = &mut result.archive.revision;
     rev.sections = report
         .section_hashes

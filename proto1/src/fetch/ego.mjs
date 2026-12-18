@@ -303,6 +303,7 @@ async function youtube() {
     }),
   );
 
+  if (action.captionsOnly) return video.transcript;
   if (
     !video.transcript.length &&
     (

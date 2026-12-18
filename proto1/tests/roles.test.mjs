@@ -104,7 +104,9 @@ test("roles-1 · separate inputs, private tools, reported usage and a one-run go
       settings,
       "--note",
       attack,
-      ...(first ? ["--lesson-goal", "beginner walkthrough"] : []),
+      ...(first
+        ? ["--lesson-goal", "beginner walkthrough"]
+        : ["--repeat", "refresh"]),
     );
     assert.equal(run.status, 0, run.stderr);
     const dir = "yt_12345678901" + (first ? "" : "-2");
