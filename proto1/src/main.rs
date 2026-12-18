@@ -73,6 +73,7 @@ fn main() -> Result<()> {
     let destination = Destination::resolve(flag)?;
     let settings = destination.preferences()?;
     match command {
+        "archive" | "resolve" => destination::archive::command(&destination, command, rest),
         "check-root" => {
             ensure!(rest.is_empty(), "Unexpected check-root arguments");
             println!(
@@ -278,6 +279,13 @@ USAGE:
   cargo run -- <URL_OR_IMAGE_PATH>              Launch TUI preloaded with bookmark
   cargo run -- run [OPTIONS] <URL_OR_PATH>      Run all 6 stages non-interactively
   cargo run -- resume <RUN_FOLDER_NAME>         Verify and resume an interrupted run
+
+OFFLINE DRAFTS (no model, publication or replacement):
+  cargo run -- archive <RUN_FOLDER_NAME> <JSON_FILE> [--history]
+      Import selected evidence from local runs. --history adds only a revision.
+      See tests/archive-fixture.mjs for the descriptor and disposable Git lesson.
+  cargo run -- resolve <LESSON_ID> [REVISION_ID]
+      Verify the moved draft or a historical snapshot and its managed links.
 
 While running, type pause, inspect, resume or stop and press Enter.
 Resume retries the interrupted stage after checkpoint verification.
