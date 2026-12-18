@@ -206,6 +206,11 @@ async function navigate() {
             throw new Failure("unverified_navigation");
           if ([401, 403, 407, 429].includes(response.status))
             throw new Failure("access_required");
+          if (
+            action.type === "resource" &&
+            [502, 503, 504].includes(response.status)
+          )
+            throw new Failure("unavailable", "temporary");
           if (response.status !== 200) throw new Failure("unavailable");
         }
       }

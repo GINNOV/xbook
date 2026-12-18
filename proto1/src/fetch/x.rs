@@ -37,6 +37,7 @@ pub struct Post {
     #[serde(default)]
     pub hidden: bool,
     pub language: Option<String>,
+    pub resolved_url: Option<String>,
     id: String,
     handle: String,
     author_name: String,

@@ -186,7 +186,7 @@ While running, type pause, inspect, resume or stop and press Enter.
 Resume retries the interrupted stage after checkpoint verification.
 Profile ceilings (links / comments / frame candidates / vision images)
   Quick 3/10/8/4     Deep 8/30/40/20     Comprehensive 8/30/100/40
-Frames are a sample. Only one level of links is followed.
+Frames are a sample. Research stops at depth 1 in Quick or 2 otherwise. Failed pages count.
 OPTIONS:
   --control                         Read control lines from piped stdin
   --backend <claude|codex|gemini>   Local AI CLI backend (default: auto-detected)

@@ -3,6 +3,7 @@
 pub mod comments;
 pub(crate) mod partition;
 mod projection;
+pub mod research;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +46,8 @@ pub struct Outline {
     pub gaps: Vec<Gap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments: Option<comments::Report>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub research: Vec<research::Visit>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -81,9 +84,11 @@ pub struct Finding {
     pub category: Category,
     pub text: String,
     pub originals: Vec<Original>,
+    #[serde(skip)]
+    research: Option<research::Assessment>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Original {
     pub evidence_id: EvidenceId,
     pub bytes: Range<usize>,
@@ -164,6 +169,7 @@ struct Answer {
 }
 #[derive(Deserialize)]
 struct Selection {
+    research: Option<research::Assessment>,
     category: Category,
     text: String,
 }
@@ -286,6 +292,7 @@ impl Outline {
                         category: selection.category,
                         text: phrase.into(),
                         originals: vec![original],
+                        research: selection.research,
                     });
                 }
             }
@@ -314,19 +321,53 @@ fn index(
     source_id: SourceId,
     window: usize,
     conversation: Option<&comments::Conversation>,
-    mut ask: impl FnMut(&str) -> Result<String>,
+    ask: impl FnMut(&str) -> Result<String>,
 ) -> Result<Outline> {
-    let capacity = window
-        .checked_sub(RESERVE)
-        .filter(|c| *c >= 6144)
-        .context("No space for evidence")?;
     let mut result = Outline {
         schema_version: V1,
         sections: vec![],
         segments: vec![],
         gaps: vec![],
         comments: None,
+        research: vec![],
     };
+    append(
+        &mut result,
+        docs,
+        Origin {
+            run_id,
+            source_id,
+            offset: 0,
+            parent: None,
+        },
+        window,
+        conversation,
+        ask,
+    )?;
+    Ok(result)
+}
+
+struct Origin {
+    run_id: RunId,
+    source_id: SourceId,
+    offset: usize,
+    parent: Option<EvidenceId>,
+}
+
+// Linked pages arrive one at a time. Preserve earlier evidence identities and
+// global byte ranges without paying for another pass over the bookmark.
+fn append(
+    result: &mut Outline,
+    docs: &[Document],
+    origin: Origin,
+    window: usize,
+    conversation: Option<&comments::Conversation>,
+    mut ask: impl FnMut(&str) -> Result<String>,
+) -> Result<()> {
+    let capacity = window
+        .checked_sub(RESERVE)
+        .filter(|c| *c >= 6144)
+        .context("No space for evidence")?;
     let timelines = conversation.map(|c| c.timelines(docs)).unwrap_or_default();
     let mut chapters = docs
         .iter()
@@ -393,14 +434,14 @@ fn index(
                 let end = start + owned.len();
                 let evidence = EvidenceRecord::new(
                     Capture {
-                        run_id,
-                        source_id: source_id.clone(),
+                        run_id: origin.run_id,
+                        source_id: origin.source_id.clone(),
                         kind: doc.kind.clone(),
                         locator: Locator::Text {
-                            start_byte: start as u64,
-                            end_byte: end as u64,
+                            start_byte: (origin.offset + start) as u64,
+                            end_byte: (origin.offset + end) as u64,
                         },
-                        parent: None,
+                        parent: origin.parent.clone(),
                         outcome: Outcome::Complete,
                     },
                     owned.as_bytes(),
@@ -426,14 +467,17 @@ fn index(
     }
     result.analyse(&mut batch, &mut ask)?;
     if let Some(conversation) = conversation {
-        result.comments = Some(conversation.assess(&mut result, timelines)?);
+        result.comments = Some(conversation.assess(result, timelines)?);
     }
-    Ok(result)
+    Ok(())
 }
 
 pub fn prepare(state: &mut RunState) -> Result<Outline> {
     let mut docs = vec![];
     for (source, kind) in SOURCES {
+        if source == "linked_resources" {
+            continue;
+        }
         let file = state.artifact_path(source);
         if source == "transcript"
             && state
@@ -470,15 +514,16 @@ pub fn prepare(state: &mut RunState) -> Result<Outline> {
         fs::write(state.artifact_path("comment_analysis"), report.markdown()?)?;
     }
     outline.gaps.extend(state.capture_gaps.clone());
-    if !state.link_plan.skip.is_empty() {
-        outline.gaps.push(Gap::ExtractionLimit(format!(
-            "{} links not opened, see link plan",
-            state.link_plan.skip.len()
-        )));
-    }
-    fs::write(
-        state.artifact_path("outline"),
-        serde_json::to_vec_pretty(&outline)?,
-    )?;
+    outline.save(state)?;
     Ok(outline)
+}
+
+impl Outline {
+    pub fn save(&self, state: &RunState) -> Result<()> {
+        fs::write(
+            state.artifact_path("outline"),
+            serde_json::to_vec_pretty(self)?,
+        )?;
+        Ok(())
+    }
 }

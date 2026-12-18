@@ -32,7 +32,7 @@ All remote navigation and retrieval run in a single background Ego Lite task spa
 | X | The requested status, visible thread context, author follow-ups, replies and attached media. The extractor stops at a recommendation boundary, access gate or scroll limit. Use `--extra-url` to include another known X post. |
 | Image | Original asset, attached text from `--note`, OCR, visible details and optional callouts on a copy. Local files require no browser unless a related link is selected. |
 
-The planner can select up to three links in Quick or eight in Deep and Comprehensive. It never follows links found on those pages. Use `--max-links 0` to stay on the original source. Public pages may expose only part of a conversation or omit captions. Access restrictions, skipped links, visual decisions and review results are recorded in the run folder.
+Quick allows three external pages at depth one. Deep and Comprehensive allow eight across both levels. The bookmark is depth zero. Only an unresolved question can lead from a selected page to one of its visible links. Failed targets count against the same limit. Use `--max-links 0` to stay on the original source. Public pages may expose only part of a conversation or omit captions. Access restrictions, skipped links, visual decisions and review results are recorded in the run folder.
 
 ## Read the result
 
@@ -49,6 +49,44 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Check linked research (issue #97)
+
+Use stable Rust and Node 24 or newer. Install dependencies with
+`npm ci --ignore-scripts` at the repository root. From `proto1/` run
+
+```sh
+git rev-parse HEAD
+node --test tests/research.test.mjs
+node tests/benchmark.mjs > target/research.json
+```
+
+The `research-5` fixtures use disposable folders, synthetic pages and model
+stand-ins. Each test prints its exact browser calls and research records.
+Set `KEEP_RESEARCH=1` for the test command to retain the folders and print
+their locations. The CLI and fixtures share the printed Git revision.
+
+1. In the README case, follow the synthetic X post to the repository and
+   installation instructions. Expect parents 0 and 1, two page charges and
+   one image under the second page with its own time and byte count. Depth
+   three stays closed. The permanent `second-level` case requires
+   `orchid init --local`.
+2. Inspect Deep and Quick. The failed 404 and 503 targets count once each.
+   The 503 retries consume recovery time. Expect eight distinct external
+   pages in Deep and three in Quick, with no ninth page or Quick child.
+   The smaller two-page cap, redirects, cycles, invented links and empty
+   findings have separate checks.
+3. In the migration case, compare the note with `research` in
+   `x_1_coverage.json`. Expect historical `orchid old`, a separately dated
+   change to `orchid new` with its own citation, an unresolved newer claim
+   and an unverified suggestion. Check each evidence ID and byte range
+   against `x_1_outline.json` and `x_1_linked_resources.md`.
+
+First-party classification depends on the planner and page assessment.
+A verified change also requires an original selection and an explicit
+replacement in the same source quote. Ambiguous wording may stay unresolved.
+The verification date records the source check. It does not establish that
+a command ran successfully.
+
 ### Check topic coverage (issue #95)
 
 Use stable Rust and Node 24 or newer. Run `npm ci --ignore-scripts` at the
@@ -60,7 +98,7 @@ KEEP_COVERAGE=1 node --test tests/coverage.test.mjs
 ```
 
 The SHA pins the CLI and the coverage cases, including the permanent
-`sampling-4` fixtures. The test prints paths to disposable reports. Omit
+`research-5` fixtures. The test prints paths to disposable reports. Omit
 `KEEP_COVERAGE` to remove them automatically. All inputs, browser actions,
 OCR and model answers come from local fixtures.
 
@@ -95,7 +133,7 @@ git rev-parse HEAD
 node --test tests/sampling.test.mjs
 ```
 
-The SHA pins the CLI and the `sampling-4` fixtures. The tests print decisions
+The SHA pins the CLI and the `research-5` fixtures. The tests print decisions
 from `_visuals.md` and actual ledger counts before deleting the synthetic runs.
 The browser, OCR and model are local stand-ins.
 
@@ -405,14 +443,12 @@ node tests/compare.mjs target/before.json target/missing.json
 Expect a nonzero benchmark exit and `missing:linked` under `long-sources`,
 with the Git control unchanged. No source or saved personal note is edited.
 
-With `sampling-4`, the transcript key, recovery screen, linked key and restart step
-are required. The first page now places its key beyond 24,000 characters.
-The only allowed miss is the depth-two install instruction. The measured
-call ceilings include section analysis. Small captures add one batch.
-The constrained long case uses 27 analysis calls plus link planning,
-one inspection, writing and review. It uses about 49,600
-estimated tokens overall. The profile ledger still reserves the full output
-allowance on every call, so smaller windows can exhaust it sooner.
+With `research-5` all claims are required. The planner uses primary
+analysis first. Each linked page gets bounded analysis before the next
+decision. This raises measured calls from 15 to 18 in Git replay, four
+to six for the second level and four to five for the dated conflict.
+The constrained long case uses 32 calls and about 51,000 estimated tokens.
+The profile ledger reserves the full output allowance on each call.
 
 ### Inspect long evidence (issue #91)
 
@@ -427,7 +463,7 @@ node --test tests/evidence.test.mjs
 ```
 
 1. The first test uses `--analysis-bytes 24576`. Check the printed
-   `sampling-4` objectives for `Recovery key amber-73` and `Override key indigo-42`.
+   `research-5` objectives for `Recovery key amber-73` and `Override key indigo-42`.
    It checks each original range against the captured bytes and requires
    the final screen without a replay timestamp. The 30-comment limit is explicit.
 2. The second removes the captions, closes a section on a linked page and
@@ -505,7 +541,7 @@ cargo test --locked inspect_quick_ledger -- --nocapture --test-threads=1
    and one image. Missing usage keeps the estimate and missing prices stay unknown.
 
 The table lists ledger ceilings. The launcher applies the comment, page and
-candidate caps, follows links one level deep and saves the selected ledger for active time
+candidate and depth caps and saves the selected ledger for active time
 and estimated model calls, tokens and images across interruptions. Estimates
 use one input token per four bytes rounded up and 4,096 output tokens per call.
 The review hold is 10,000 input tokens in Quick or 50,000 in the other profiles,

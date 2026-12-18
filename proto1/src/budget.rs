@@ -146,6 +146,8 @@ pub enum Research<'a> {
 struct ResearchUsage {
     comments: u32,
     pages: u32,
+    #[serde(default)]
+    targets: BTreeSet<String>,
     candidates: u32,
     kept: BTreeMap<String, u32>,
     retries: BTreeMap<String, u32>,
@@ -328,6 +330,29 @@ impl Ledger {
         } else {
             Denied::SkipOptional
         }
+    }
+
+    // A resumed stage may repeat an interrupted page. It must pay recovery
+    // instead of either refunding pages or spending a second distinct slot.
+    pub fn reserve_page(
+        &mut self,
+        now: Duration,
+        key: &str,
+        depth: u32,
+        cap: usize,
+    ) -> Result<Option<Duration>> {
+        if depth == 0 || depth > self.profile.limits().depth || cap == 0 {
+            return Err(Denied::SkipOptional);
+        }
+        if self.research.targets.contains(key) {
+            return self.reserve_frame(now, Some(key)).map(Some);
+        }
+        if self.research.pages as usize >= cap {
+            return Err(Denied::SkipOptional);
+        }
+        self.charge(now, Research::Page { depth })?;
+        self.research.targets.insert(key.into());
+        Ok(None)
     }
 
     /// One browser attempt at a time. Persist the reservation before dispatch

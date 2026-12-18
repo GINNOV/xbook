@@ -47,6 +47,7 @@ async function materialize(cwd, fixture) {
   }
   if (source.image)
     await create("diagram.png", source.image, images[source.image]);
+  if (source.media) await create("sample.png", "sample", "Linked screenshot");
   if (source.ads) await create("ad.jpg", "ad", images.ad);
   if (source.replay) {
     for (const [i, seconds] of replayTargets.entries()) {
@@ -77,7 +78,7 @@ async function capture(cwd, source, input) {
       "--profile",
       source.profile ?? "auto",
       "--max-links",
-      String(profile.maxLinks),
+      String(source.maxLinks ?? profile.maxLinks),
       "--max-comments",
       String(source.maxComments ?? profile.maxComments),
       input,
@@ -210,6 +211,7 @@ async function measure(fixture, cwd, omitLinked) {
   }
   const bundle = read("bundle");
   fixture.inspect?.({
+    rounds,
     coverage: JSON.parse(read(join(dir, id + "_coverage.json"))),
     directory: join(cwd, dir),
     metrics,
@@ -239,6 +241,7 @@ async function measure(fixture, cwd, omitLinked) {
       existsSync(join(cwd, "runs", id + "-2", id + "_note.md"));
   }
   const allowed = [input, ...Object.keys(source.pages ?? {})];
+  if (source.media) allowed.push("https://images.example.org/sample.png");
   if (source.replay)
     allowed.push(
       ...["guide", "branches", "remotes"].map(
