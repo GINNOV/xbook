@@ -379,6 +379,40 @@ prior context are read-only. Batch sizes include JSON escaping. Planning,
 writing and review use separate bounded excerpts of the originals. The
 complete outline survives when those excerpts omit selections.
 
+### Check conversation coverage (issue #92)
+
+New X and YouTube captures produce `<link_id>_comment_analysis.md`. Read
+`comments.dispositions` and `comments.questions` in `<link_id>_outline.json`
+for the same decisions and proposed corrections. Each ID has one decision.
+Its `sections` are zero-based outline indices with corresponding `roles`.
+Repeated observations share a decision. Where a permalink is missing, a
+YouTube row uses `local:<position>` and an unidentified X quote uses
+`quote:<containing status>` with unknown attribution. These IDs are local
+to the capture. A missing model assessment leaves a gap.
+
+Use stable Rust and Node 24 or newer with `npm ci --ignore-scripts` at the
+repository root. From `proto1/`, run the disposable `conversation-1` fixture.
+It prints the analysis before removing the runs. It uses synthetic pages
+and stub models, with no authenticated browser or model required.
+
+```sh
+git rev-parse HEAD
+node --test tests/comments.test.mjs
+```
+
+1. Check 33/33 X IDs. Alice wrote root 1, continuation 2 and exchange 31.
+   Bob's correction 30 needs verification. Carol's post 32 quotes Dan's 808.
+   Recommendation 90 is absent. The lower-cap case stops at ID 2.
+2. Check 30/30 YouTube IDs despite identical display names. The zero-like
+   `yt30` appears under Questions. The popular `yt1` contributes chapter cues
+   at 0 and 200 seconds. The next observed caption starts the new section
+   at 00:04:53. The test checks that the timeline text stays out of the
+   writing prompt. Cues must start at zero, increase and stay within the
+   observed caption range. They establish no facts or speech.
+3. Check distinct empty, disabled and unavailable reports. Only an explicit
+   zero or empty message indicates an empty discussion. The profile cap and
+   access and recommendation stops still limit coverage.
+
 ### Inspect the research budget (issue #83)
 
 Use stable Rust and Cargo in `proto1/`. The fixture shares the build revision

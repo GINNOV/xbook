@@ -16,10 +16,31 @@ pub fn stamp(line: &str) -> Option<&str> {
     Some(CLOCK.find(line)?.as_str().trim())
 }
 
-fn clock(line: &str) -> Option<u64> {
+pub fn clock(line: &str) -> Option<u64> {
     let c = CLOCK.captures(line)?;
     let hours = c.get(1).map_or("0", |m| m.as_str()).parse::<u64>().ok()?;
-    Some(hours * 3600 + c[2].parse::<u64>().ok()? * 60 + c[3].parse::<u64>().ok()?)
+    let minutes = c[2].parse::<u64>().ok()?;
+    if c.get(1).is_some() && minutes >= 60 {
+        return None;
+    }
+    Some(hours * 3600 + minutes * 60 + c[3].parse::<u64>().ok()?)
+}
+
+// Use only ordered, labelled chapter lists beginning at zero. These can
+// split observed transcript rows but cannot add text or times to them.
+pub fn timeline(text: &str, last: u64) -> Vec<u64> {
+    let mut cues = vec![];
+    for line in text.lines().map(str::trim) {
+        let Some(time) = clock(line) else { continue };
+        if time > last || cues.last().is_some_and(|&prev| time <= prev) {
+            return vec![];
+        }
+        cues.push(time);
+    }
+    if cues.len() < 2 || cues[0] != 0 {
+        return vec![];
+    }
+    cues
 }
 
 pub fn chapters(description: &str) -> Vec<u64> {

@@ -41,7 +41,7 @@ function task(name) {
   };
 }
 
-function post(author, id, body) {
+function post(author, id, body, quote) {
   return (
     '<article><a href="/' +
     author +
@@ -50,7 +50,9 @@ function post(author, id, body) {
     '"><time>Today</time></a>' +
     '<div class="whitespace-pre-wrap" lang="en">' +
     body +
-    "</div></article>"
+    "</div>" +
+    (quote ? post(...quote) : "") +
+    "</article>"
   );
 }
 
@@ -105,7 +107,7 @@ const page = {
     } else if (source?.posts && url.includes("x.com/")) {
       html =
         source.posts
-          .map(([author, text], i) => post(author, i + 1, text))
+          .map(([author, text, quote], i) => post(author, i + 1, text, quote))
           .join("") +
         "<h2>Discover more</h2>" +
         post("mallory", 90, "«Recommendation»");
@@ -140,13 +142,14 @@ const page = {
             transcript()
           : '<transcript-segment-view-model><div aria-hidden="true">0:01</div><span role="text">Example</span></transcript-segment-view-model>') +
         "<ytd-comments>" +
-        Array.from(
-          { length: 35 },
-          (_, i) =>
-            '<ytd-comment-thread-renderer><div id="content-text">Comment ' +
-            i +
-            "</div></ytd-comment-thread-renderer>",
-        ).join("") +
+        (source?.commentsHtml ??
+          Array.from(
+            { length: 35 },
+            (_, i) =>
+              '<ytd-comment-thread-renderer><div id="content-text">Comment ' +
+              i +
+              "</div></ytd-comment-thread-renderer>",
+          ).join("")) +
         "</ytd-comments></ytd-watch-flexy>";
     } else {
       assert.match(
@@ -158,6 +161,7 @@ const page = {
     const { window } = new JSDOM("<main>" + html + "</main>", { url });
     if (window.document.querySelector("video"))
       evaluate = installPlayer(window, action, source, log, timing);
+    window.HTMLElement.prototype.scrollIntoView = () => {};
     Object.defineProperty(window.HTMLElement.prototype, "innerText", {
       get() {
         return this.textContent;

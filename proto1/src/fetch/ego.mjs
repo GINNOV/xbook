@@ -348,15 +348,29 @@ async function youtube() {
     )
       break;
   }
-  video.comments_disabled = await step(
-    "evaluate",
-    () =>
-      !!document.querySelector("ytd-comments [data-comments-disabled=true]") ||
+  const status = await step("evaluate", () => {
+    const panel = document.querySelector("ytd-watch-flexy ytd-comments");
+    const message =
+      panel?.querySelector("ytd-message-renderer")?.innerText.trim() || "";
+    if (
+      panel?.querySelector("[data-comments-disabled=true]") ||
       /comments are turned off|comments (?:are )?disabled|commenti sono disattivati/i.test(
-        document.querySelector("ytd-comments ytd-message-renderer")
-          ?.innerText || "",
-      ),
-  );
+        message,
+      )
+    )
+      return "disabled";
+    if (
+      /^(?:no comments(?: yet)?|0 comments|nessun commento)[.!]?$/i.test(
+        message,
+      ) ||
+      /^0 (comments|commenti)$/i.test(
+        panel?.querySelector("#count")?.innerText.trim(),
+      )
+    )
+      return "empty";
+    return null;
+  });
+  if (status) return { ...video, comments_status: status };
   video.comments = await step(
     "evaluate",
     (limit) =>
@@ -587,6 +601,7 @@ async function xPost() {
   if (!found) throw new Failure("no_primary", "Missing requested X status");
   const tweets = new Map();
   let boundary = "scroll limit reached";
+  let exchanges = 0;
   for (let pass = 0; pass < 12; pass++) {
     await step("snapshot");
     const batch = await step("evaluate", () => {
@@ -625,26 +640,26 @@ async function xPost() {
         )
           break;
 
-        const own = (sel) =>
-          [...art.querySelectorAll(sel)].filter(
+        const visible = (container, sel) =>
+          [...container.querySelectorAll(sel)].filter(
             (n) =>
-              n.closest("article") === art &&
+              n.closest("article") === container &&
               !n.closest("[hidden], [aria-hidden=true]"),
           );
+        const own = (sel) => visible(art, sel);
+        const identityLinks = (links) =>
+          links.filter(
+            (a) =>
+              a.origin === location.origin &&
+              /^\/\w+\/status\/\d+$/.test(a.pathname) &&
+              !a.closest(
+                '[data-testid="tweetText"], div[lang].whitespace-pre-wrap',
+              ) &&
+              (a.querySelector("time") ||
+                a.getAttribute("aria-current") === "page"),
+          );
         const links = own("a[href]");
-        const statuses = links.filter(
-          (a) =>
-            a.origin === location.origin &&
-            /^\/\w+\/status\/\d+$/.test(a.pathname) &&
-            !a.closest(
-              '[data-testid="tweetText"], div[lang].whitespace-pre-wrap',
-            ),
-        );
-        const identifiers = statuses.filter(
-          (a) =>
-            a.querySelector("time") ||
-            a.getAttribute("aria-current") === "page",
-        );
+        const identifiers = identityLinks(links);
         if (identifiers.length !== 1) continue;
         const [status] = identifiers;
         const [, handle, , id] = status.pathname.split("/");
@@ -680,6 +695,21 @@ async function xPost() {
           const n = label?.match(/[\d,.]+/)?.[0];
           return n ? Number(n.replace(/[,.]/g, "")) : null;
         };
+        const nested = art.querySelector("article");
+        const quotedText = nested?.querySelector(
+          '[data-testid="tweetText"], div[lang].whitespace-pre-wrap',
+        );
+        let quote = null;
+        if (
+          quotedText &&
+          quotedText.closest("article") === nested &&
+          !quotedText.closest("[hidden], [aria-hidden=true]")
+        ) {
+          const ids = identityLinks(visible(nested, "a[href]"));
+          const [, handle, , id] =
+            ids.length === 1 ? ids[0].pathname.split("/") : [];
+          quote = { id, handle, text: quotedText.innerText.trim() };
+        }
         rows.push({
           id,
           handle,
@@ -699,11 +729,7 @@ async function xPost() {
             '[data-testid="twitter-article-title"],h1',
           )?.innerText,
           article_body: article?.innerText,
-          quote: art
-            .querySelector("article")
-            ?.querySelector(
-              '[data-testid="tweetText"], div[lang].whitespace-pre-wrap',
-            )?.innerText,
+          quote,
           external_urls: [...new Set(external)],
           photo_urls: own('img[src*="pbs.twimg.com/media/"]').map((i) => i.src),
           video_thumb_urls: own("video[poster]").map((v) => v.poster),
@@ -729,9 +755,24 @@ async function xPost() {
           throw new Failure("no_primary", "No readable root post");
         continue;
       }
+      if (action.single && row.id !== action.id) continue;
+      const root = tweets.get(action.id);
+      if (root && !tweets.has(row.id)) {
+        const exchange =
+          exchanges > 0 ||
+          row.handle.toLowerCase() !== root.handle.toLowerCase();
+        if (
+          (exchange && exchanges >= action.limit) ||
+          tweets.size >= action.limit + 40
+        ) {
+          boundary = "capture limit reached";
+          break;
+        }
+        if (exchange) exchanges++;
+      }
       tweets.set(row.id, row);
     }
-    if (batch.end) {
+    if (batch.end && boundary !== "capture limit reached") {
       boundary = batch.end;
       break;
     }
@@ -739,14 +780,10 @@ async function xPost() {
       boundary = "single post";
       break;
     }
-    const root = tweets.get(action.id);
-    const others = [...tweets.values()].filter(
-      (t) => t.handle !== root?.handle,
-    );
     if (
-      root &&
-      (others.length >= Math.max(1, action.limit) ||
-        tweets.size >= action.limit + 40)
+      boundary === "capture limit reached" ||
+      (action.limit > 0 && exchanges >= action.limit) ||
+      tweets.size >= action.limit + 40
     ) {
       boundary = "capture limit reached";
       break;

@@ -262,6 +262,8 @@ pub struct RunState {
     pub debug_entries: Vec<DebugEntry>,
     #[serde(default)]
     pub capture_gaps: Vec<crate::evidence::Gap>,
+    #[serde(default)]
+    pub conversation: Option<crate::evidence::comments::Conversation>,
     pub last_message: String,
 }
 
@@ -303,6 +305,7 @@ impl RunState {
             visuals: Vec::new(),
             debug_entries: Vec::new(),
             capture_gaps: Vec::new(),
+            conversation: None,
             last_message: "Press Enter to create the note.".to_string(),
         }
     }
@@ -352,6 +355,7 @@ impl RunState {
                 "description",
                 "transcript",
                 "comments",
+                "comment_analysis",
                 "plan",
                 "linked_resources",
                 "outline",
@@ -363,6 +367,7 @@ impl RunState {
                 "metadata",
                 "thread",
                 "comments",
+                "comment_analysis",
                 "ocr",
                 "plan",
                 "linked_resources",

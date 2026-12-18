@@ -10,6 +10,8 @@ export function analyse(prompt) {
       const findings = [];
       for (const [text] of owned.matchAll(/«[^»]+»/g))
         findings.push({ category: "objective", text });
+      for (const [text] of owned.matchAll(/Correction: [^\n]+/g))
+        findings.push({ category: "correction", text });
       for (const [text] of owned.matchAll(/^\[[\d:]+\] Screen:.*$/gm))
         findings.push({ category: "visual_cue", text });
       return { id, findings };
