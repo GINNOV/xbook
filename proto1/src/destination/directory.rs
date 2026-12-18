@@ -47,6 +47,16 @@ fn open(parent: &File, name: &OsStr, directory: bool) -> Result<File> {
     Ok(file)
 }
 
+// An archive can span more directories than the process file limit.
+// Retain identities, then reopen only the directories needed for a lookup.
+pub struct DirectoryPin(PathBuf, Vec<(u64, u64)>);
+
+impl DirectoryPin {
+    pub fn reopen(&self) -> Result<Directory> {
+        Directory::verified(&self.0, &self.1)
+    }
+}
+
 impl Directory {
     pub fn open(path: &Path) -> Result<Self> {
         Self::walk(path, None)
@@ -110,15 +120,47 @@ impl Directory {
         Ok(())
     }
 
+    pub fn pin(self) -> DirectoryPin {
+        DirectoryPin(self.path, self.parents)
+    }
+
+    pub fn entries(&self) -> Result<Vec<(String, bool)>> {
+        self.recheck()?;
+        let mut entries = Vec::new();
+        for entry in rustix::fs::Dir::read_from(&self.handle)? {
+            let entry = entry?;
+            let name = entry.file_name().to_str()?;
+            if matches!(name, "." | "..") {
+                continue;
+            }
+            let stat = statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
+            ensure!(kind.is_file() || kind.is_dir(), "Unsafe managed entry");
+            entries.push((name.to_owned(), kind.is_dir()));
+        }
+        Ok(entries)
+    }
+
+    pub fn existing(&self, name: &str) -> Result<Self> {
+        self.recheck()?;
+        let child = Self::open(&self.path.join(name))?;
+        ensure!(child.parents.starts_with(&self.parents), "Parent changed");
+        Ok(child)
+    }
+
+    pub fn create_child(&self, name: &str) -> Result<Self> {
+        self.recheck()?;
+        mkdirat(&self.handle, name, Mode::RWXU)?;
+        self.existing(name)
+    }
+
     pub fn child(&self, name: &str) -> Result<Self> {
         self.recheck()?;
         match mkdirat(&self.handle, name, Mode::RWXU) {
             Ok(()) | Err(Errno::EXIST) => (),
             Err(e) => return Err(e.into()),
         }
-        let child = Self::open(&self.path.join(name))?;
-        ensure!(child.parents.starts_with(&self.parents), "Parent changed");
-        Ok(child)
+        self.existing(name)
     }
 
     pub fn contains(&self, name: &str) -> Result<bool> {
@@ -148,6 +190,23 @@ impl Directory {
     // All operations use the checked directory descriptor. Never resolve a
     // path again to write or clean up after a concurrent directory swap.
     pub fn write(&self, name: &str, value: &impl serde::Serialize, replace: bool) -> Result<()> {
+        self.atomic(name, replace, |file| {
+            serde_json::to_writer_pretty(&mut *file, value)?;
+            file.write_all(b"\n")?;
+            Ok(())
+        })
+    }
+
+    pub fn create(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.atomic(name, false, |file| Ok(file.write_all(data)?))
+    }
+
+    fn atomic(
+        &self,
+        name: &str,
+        replace: bool,
+        write: impl FnOnce(&mut File) -> Result<()>,
+    ) -> Result<()> {
         self.recheck()?;
         let temp = format!(".{}.tmp", String::from(RunId::new()?));
         let dir = &self.handle;
@@ -158,8 +217,7 @@ impl Directory {
             Mode::RUSR | Mode::WUSR,
         )?);
         let result = (|| -> Result<()> {
-            serde_json::to_writer_pretty(&file, value)?;
-            file.write_all(b"\n")?;
+            write(&mut file)?;
             file.sync_all()?;
             self.recheck()?;
             if replace {

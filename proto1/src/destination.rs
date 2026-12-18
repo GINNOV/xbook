@@ -1,5 +1,5 @@
-//! Only Configuration crosses into the synced tree. Stage files and recovery
-//! records stay in the machine-local workspace until publication.
+//! Automatic runs stay local. Only explicit archive imports create draft lessons.
+pub mod archive;
 mod directory;
 
 use crate::ai::Settings;

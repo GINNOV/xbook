@@ -598,6 +598,12 @@ pub mod v1 {
     #[serde(try_from = "String")]
     pub struct RelativePath(String);
 
+    impl RelativePath {
+        pub fn as_str(&self) -> &str {
+            &self.0
+        }
+    }
+
     impl TryFrom<String> for RelativePath {
         type Error = anyhow::Error;
         fn try_from(path: String) -> Result<Self, Self::Error> {
