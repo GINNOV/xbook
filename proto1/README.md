@@ -43,11 +43,53 @@ Copy the **whole run folder** under `proto1/runs/` into your Obsidian vault. Ope
 - `<link_id>_coverage.md` links topic evidence to sampled frames and the published note. Its companion `_coverage.json` joins outline section and evidence IDs, byte ranges, comment dispositions and question attempts.
 - Separate files hold metadata, descriptions, transcripts, comments, threads, OCR and extracted linked pages where applicable. The outline in `<link_id>_outline.json` records sections, exact original byte ranges, selected findings and capture or analysis gaps.
 
-XBook checks the note's URLs and embeds against the run and asks the selected model to review claims against the evidence. A failed review gets one revision. If it still fails, the evidence and debug log remain available without a final note. The model review can miss errors. Use the citations to verify important claims.
+The CLI checks original ranges, citations, commands, URLs and embeds. A
+separate reviewer assesses each section against its selections and checks
+the transition from the previous section. The factual verdicts and nine
+teaching checks share one bounded request. Paraphrases and the importance
+of gaps still depend on model judgement. Check the original citations
+before relying on the lesson.
+
+Quick allows one extra section edit, Deep two and Comprehensive three
+across the run. Only a missing selection or a correction tied to available
+evidence can trigger an edit. A revision rechecks the section and its
+successors. Essential gaps, incomplete reviews or exhausted budgets leave
+the research and debug log without a final note.
 
 ## Verify locally
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
+
+### Test reviewed lesson assembly (issue #100)
+
+Use stable Rust, Git and Node 24 or newer. Install the root dependencies
+with `npm ci --ignore-scripts` on a fresh checkout. From `proto1/` run
+
+```sh
+git rev-parse HEAD
+KEEP_DRAFTS=1 node --test --test-name-pattern 'synthesis-1|late transcript' tests/drafting.test.mjs
+```
+
+The printed SHA pins the CLI and the `synthesis-1` and `research-5` fixtures.
+The test uses synthetic pages and model responses. It prints paths for
+inspection. Omit `KEEP_DRAFTS` to remove temporary data automatically.
+
+1. Open the `repair` run's `_note.md`. Use the contents link to find
+   `git add hello.txt`, followed by `git status` and `git commit -m demo`.
+   The test stages just that file and commits it in a temporary Git repository.
+   The other file stays untracked. GitHub is unchanged because the commit
+   is local. The note identifies `git push` as the next step. No push runs.
+2. In `late originals` locate `Recovery key last-caption` and
+   `Override key last-page` in Findings. Match `_claims.json` to
+   `_outline.json` by evidence ID and hash. The byte ranges in the
+   transcript and linked resources contain the original selections.
+3. In the interval case, find the 00:00:03 notice beside the staging
+   instructions. The quality review lists the disclosure. In `essential`,
+   `downstream` and `exhaust` inspect `_debug.md` for the reason the note
+   was withheld. The transcript, outline and coverage remain available.
+4. Compare the repaired and clean runs. Their Markdown matches. The
+   reviewed claim register and section hashes belong to each run's own
+   draft revision. Human QA is separate from the automated review.
 
 ### Check section drafting (issue #98)
 
@@ -64,7 +106,7 @@ The Git revision pins both the CLI and the `lesson-1` fixtures. They use
 synthetic pages and model stand-ins. The first command after the revision
 prints sample lessons and request sizes. With `KEEP_DRAFTS=1` it also
 prints retained draft paths. Omit the variable to delete the samples
-automatically. No Git command in a lesson is executed.
+automatically. The synthesis test uses a disposable Git repository.
 
 1. Read the three Git sections. The first defines the staging area before
    the named-file example. Look for `git add hello.txt`, the staged result
@@ -85,9 +127,8 @@ expected results and unchecked claims. Citation ranges are byte offsets in
 the original files. The hash identifies the owning segment or image.
 Writing uses selected originals and verified image observations. Oversized
 sections split at selection boundaries. A single literal that cannot fit,
-missing references or inconsistent setup stop drafting. The existing note
-check still uses a limited evidence preview. These fixtures test drafting
-and continuity, leaving independent review and final assembly to later work.
+unresolved references or inconsistent setup stop drafting. Section reviews
+use the original selections. Final assembly makes no model request.
 
 ### Review a disposable lesson (issue #99)
 
@@ -190,9 +231,8 @@ The reports refresh after analysis, sampling and successful publication.
 Ranges use zero-based byte offsets with an exclusive end. The first and last
 timestamps identify observed captions only. An exact wording match does
 not establish attribution. The CLI records frame use from actual embeds.
-Later writers and reviewers can call `record_output` and `record_review`
-by outline section ID before saving the report. A new output resets its
-topic review. Neither operation clears an evidence gap.
+Publication maps reviewed claims to output headings by evidence ID. Topics
+with open visual questions or incomplete analysis stay unchecked.
 
 ### Check question-driven video sampling (issue #94)
 
@@ -285,7 +325,7 @@ contains only stand-ins. It uses no browser, account or model.
    shows the Branches chapter, 00:20 target, 18.25 s observed time and buffering.
    After pause, resume and stop, the saved transcript survives. Restart should
    report four attempts across runs of the stage, two captures, one filtered duplicate,
-   one inspection, one retained frame and zero embeds.
+   one inspection, one retained frame and one published embed.
 
 For normal use paste a bookmark, choose a goal with `g` or override with `p`,
 then press Enter. The direct equivalents are `--goal "triage"` and

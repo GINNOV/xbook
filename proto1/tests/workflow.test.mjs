@@ -43,9 +43,7 @@ case "$prompt" in
       exit 0
     fi
     echo '{"pursue":[{"url":"https://invented.example.org","reason":"","what_to_extract":""},{"url":"https://docs.example.org/guide","reason":"Documentation","what_to_extract":"Details"}],"skip":[],"reasoning_summary":"Read the guide."}' ;;
-  *"Check the entire note"*)
-    echo "VERDICT: $REVIEW" ;;
-  *"Obsidian note"*)
+  *"Review one section"*|*"Obsidian note"*)
     printf '%s' "$prompt" | node "$WRITER" ;;
   *) exit 1 ;;
 esac
@@ -177,7 +175,7 @@ async function replay(t, stuckAt) {
   }
   const coverage = JSON.parse(f.read(dir + "yt_12345678901_coverage.json"));
   assert.equal(coverage.retained, files.length);
-  assert.equal(coverage.embedded, 0);
+  assert.equal(coverage.embedded, files.length);
   assert.equal(
     coverage.frames.attempted,
     events.filter((e) => e.startsWith("seek ")).length,
@@ -333,6 +331,7 @@ test("X keeps follow-ups separate, excludes recommendations and preserves earlie
 for (const env of [
   { EXTRA: "https://invented.example.org/" },
   { EXTRA: "![[assets/invented.png]]" },
+  { EXTRA: "[[#Missing chapter]]" },
   { REVIEW: "WARN" },
 ]) {
   test("withholds failed draft " + JSON.stringify(env), (t) => {
@@ -350,7 +349,7 @@ for (const env of [
     );
     assert.equal(
       f.read("runs/x_1/x_1_debug.md").match(/Draft withheld/g)?.length,
-      2,
+      1,
     );
   });
 }

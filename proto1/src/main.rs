@@ -15,6 +15,7 @@ mod profile;
 mod review;
 mod sampling;
 mod supervisor;
+mod synthesis;
 mod tui;
 mod visual;
 

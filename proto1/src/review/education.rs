@@ -2,7 +2,7 @@ use super::*;
 use anyhow::ensure;
 use serde::Deserialize;
 
-const RUBRIC: [&str; 9] = [
+pub(super) const RUBRIC: [&str; 9] = [
     "accuracy",
     "completeness",
     "readability",
@@ -16,7 +16,7 @@ const RUBRIC: [&str; 9] = [
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Assessment {
+pub(super) struct Assessment {
     checks: Vec<Check>,
     nonessential_gaps: Vec<String>,
 }
@@ -60,16 +60,7 @@ Data: {data}"#,
     ensure!(prompt.len() <= 32768, "Section exceeds review window");
     let reply = ask(&prompt).map_err(|_| anyhow::anyhow!("Reviewer unavailable"))?;
     let result: Assessment = serde_json::from_str(&reply)?;
-    ensure!(
-        result.checks.len() == RUBRIC.len()
-            && RUBRIC
-                .iter()
-                .all(|d| result.checks.iter().any(|c| c.dimension == *d
-                    && !c.evidence.trim().is_empty()
-                    && (c.passed && c.action.trim().is_empty()
-                        || !c.passed && !c.action.trim().is_empty()))),
-        "Incomplete educational assessment"
-    );
+    result.validate()?;
     Ok(result)
 }
 
@@ -115,45 +106,65 @@ pub(super) fn check(draft: &Draft, ask: &mut impl FnMut(&str) -> Result<String>)
                 format!("{id} unreviewed: {error}"),
                 "Obtain a complete independent review",
             ),
-            Ok(result) => {
-                for check in result.checks {
-                    let evidence = format!("{id} {} — {}", check.dimension, check.evidence);
-                    if check.passed {
-                        pass.observations.push(evidence);
-                    } else {
-                        pass.fail(evidence, &check.action);
-                    }
-                }
-                for gap in &record.gaps {
-                    if gap.trim().is_empty()
-                        || !section.optional_gaps.contains(&gap.as_str())
-                        || !result.nonessential_gaps.contains(gap)
-                        || !section
-                            .text
-                            .lines()
-                            .any(|line| line.strip_prefix("Gap: ") == Some(gap))
-                    {
-                        pass.fail(
-                            format!("{id} essential or undisclosed gap: {gap}"),
-                            "Resolve essential gaps and disclose optional omissions beside the step",
-                        );
-                    } else {
-                        pass.observations
-                            .push(format!("{id} disclosed optional gap — {gap}"));
-                    }
-                }
-                if result
-                    .nonessential_gaps
-                    .iter()
-                    .any(|gap| !record.gaps.contains(gap))
-                {
-                    pass.fail(
-                        format!("{id} unregistered reviewer gap"),
-                        "Reconcile the lesson and the gap register",
-                    );
-                }
-            }
+            Ok(result) => result.record(section, &mut pass),
         }
     }
     pass
+}
+
+impl Assessment {
+    pub(super) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.checks.len() == RUBRIC.len()
+                && RUBRIC
+                    .iter()
+                    .all(|d| self.checks.iter().any(|c| c.dimension == *d
+                        && !c.evidence.trim().is_empty()
+                        && (c.passed && c.action.trim().is_empty()
+                            || !c.passed && !c.action.trim().is_empty()))),
+            "Incomplete educational assessment"
+        );
+        Ok(())
+    }
+
+    pub(super) fn record(self, section: &Section, pass: &mut Pass) {
+        let record = section.record;
+        let id = String::from(record.section_id);
+        for check in self.checks {
+            let evidence = format!("{id} {} — {}", check.dimension, check.evidence);
+            if check.passed {
+                pass.observations.push(evidence);
+            } else {
+                pass.fail(evidence, &check.action);
+            }
+        }
+        for gap in &record.gaps {
+            if gap.trim().is_empty()
+                || !section.optional_gaps.contains(&gap.as_str())
+                || !self.nonessential_gaps.contains(gap)
+                || !section
+                    .text
+                    .lines()
+                    .any(|line| line.strip_prefix("Gap: ") == Some(gap))
+            {
+                pass.fail(
+                    format!("{id} essential or undisclosed gap: {gap}"),
+                    "Resolve essential gaps and disclose optional omissions beside the step",
+                );
+            } else {
+                pass.observations
+                    .push(format!("{id} disclosed optional gap — {gap}"));
+            }
+        }
+        if self
+            .nonessential_gaps
+            .iter()
+            .any(|gap| !record.gaps.contains(gap))
+        {
+            pass.fail(
+                format!("{id} unregistered reviewer gap"),
+                "Reconcile the lesson and the gap register",
+            );
+        }
+    }
 }

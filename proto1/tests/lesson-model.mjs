@@ -1,3 +1,4 @@
+import { review } from "./draft-model.mjs";
 // Offline section writer. It sees only its current prompt and a fault switch.
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -17,7 +18,45 @@ function respond() {
         return { id, findings };
       });
   }
-  if (prompt.includes("Check the entire note")) return "VERDICT: PASS";
+  if (prompt.includes("Review one section")) {
+    appendFileSync("reviews", JSON.stringify(prompt) + "\n");
+    const data = JSON.parse(prompt.split("Data: ").at(-1));
+    const answer = review(prompt);
+    if (
+      data.objective === "Prepare" &&
+      ["repair", "exhaust", "downstream", "failed-edit"].includes(FAULT)
+    ) {
+      if (FAULT === "exhaust" || data.lesson.includes("pending snapshot")) {
+        Object.assign(answer.teaching.checks[1], {
+          passed: false,
+          evidence: "Unclear term",
+          action: "Explain the staging area",
+        });
+        answer.repair_from = [0];
+        answer.correction =
+          "Define the staging area as the changes selected for the next commit.";
+      } else if (FAULT === "failed-edit") answer.claims[0] = "unsupported";
+    }
+    if (
+      data.objective === "Use the staging area" &&
+      FAULT === "downstream" &&
+      data.previous[0].includes("changes selected")
+    ) {
+      answer.essential_gap = "Changed prerequisite conflicts with example";
+    }
+    if (data.objective === "Share") {
+      if (FAULT === "essential")
+        answer.essential_gap = "Missing verified sharing instructions";
+      if (FAULT === "incomplete") answer.teaching.checks.pop();
+      if (FAULT === "missing-verdict") answer.claims.pop();
+      if (FAULT === "unsupported") {
+        answer.claims[0] = "unsupported";
+        answer.repair_from = [999];
+        answer.correction = "Invent a new step";
+      }
+    }
+    return answer;
+  }
   appendFileSync("requests", JSON.stringify(prompt) + "\n");
   if (prompt.includes("Plan beginner lesson")) {
     const refs = [...prompt.matchAll(/^(\d+) \w+ /gm)].map((m) => +m[1]);
@@ -45,7 +84,11 @@ function respond() {
   const claims = rows.map(([, id, original]) => {
     let line = original;
     if (original === "staging area") {
-      terms[original] = "the changes selected for the next commit";
+      terms[original] =
+        ["repair", "exhaust", "downstream", "failed-edit"].includes(FAULT) &&
+        !prompt.includes("Correction requested")
+          ? "a pending snapshot"
+          : "the changes selected for the next commit";
       line = "The staging area holds " + terms[original] + ".";
     } else if (original === "git add hello.txt") {
       line = "To select only your edit, run " + original + ".";
@@ -66,16 +109,24 @@ function respond() {
     (prior
       ? ""
       : "---\ntitle: Lesson\n---\n# Lesson\n> [!summary] " +
-        (objective || "Update") +
+        "Unverified invented summary" +
         "\n") +
     "## " +
     (objective || "News") +
     "\n" +
-    claims.map(([line, [i]]) => line + " [" + i + "]").join("\n");
+    claims.map(([line]) => line).join("\n");
+  if (
+    ["missing-step", "restore"].includes(FAULT) &&
+    objective === "Share" &&
+    !(FAULT === "restore" && prompt.includes("Correction requested"))
+  )
+    claims.pop();
   if (FAULT === "term") delete terms["staging area"];
   if (FAULT === "uncited") claims.pop();
   if (FAULT === "ref") claims[0][1] = [999];
-  if (FAULT === "literal") claims[0][0] = "git add .";
+  if (FAULT === "literal")
+    claims[0][0] = claims[0][0].replace("git add hello.txt", "git add .");
+  if (FAULT === "unregistered") claims[0][0] = "Different claim";
   return {
     objective: objective || "News",
     example: FAULT === "drift" && prior ? "other.txt" : example,
@@ -86,7 +137,7 @@ function respond() {
         : prose,
     claims,
     terms,
-    end: claims.at(-1)[0].slice(0, 120),
+    end: claims.at(-1)?.[0].slice(0, 120) ?? "Done",
     ready: FAULT !== "unready",
   };
 }

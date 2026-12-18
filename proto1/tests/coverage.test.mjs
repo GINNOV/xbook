@@ -28,7 +28,11 @@ function reconcile({ coverage: c, jobs, outline, directory, readArtifact }) {
     const s = outline.sections[i];
     assert.equal(t.section_id, s.section_id);
     assert.equal(t.source, s.source);
-    assert.equal(t.review, "unchecked");
+    const mapped =
+      t.output_section &&
+      t.ranges.every((r) => r.analysed) &&
+      t.questions.every((q) => !q.open_gap);
+    assert.equal(t.review, mapped ? "supported" : "unchecked");
     assert.equal(Boolean(t.no_visual_reason), !t.questions.length);
     assert.deepEqual(
       t.ranges.map((r) => r.segment),

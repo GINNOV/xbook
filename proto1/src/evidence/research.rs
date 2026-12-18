@@ -220,15 +220,10 @@ impl Outline {
         Ok(next)
     }
 
-    // Resolve the original again for publication. Include the same bounded
-    // citations in the note and in the evidence supplied to the reviewer.
-    pub fn additions(&self, file: &str, limit: usize) -> Result<String> {
+    // Publication needs every reviewed source, independent of the model window.
+    pub fn additions(&self, file: &str) -> Result<String> {
         let mut out = String::new();
         for (_, _, line) in self.research_lines(file)? {
-            if out.len() + line.len() > limit {
-                out.push_str("Gap: other selections omitted for context.\n");
-                break;
-            }
             out.push_str(&line);
         }
         Ok(out)

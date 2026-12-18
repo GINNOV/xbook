@@ -2,7 +2,7 @@ mod child;
 pub mod dashboard;
 pub mod recovery;
 
-use crate::ai::{Cache, Dispatch, Response, Role};
+use crate::ai::{Cache, Dispatch, Response};
 use crate::budget::{Ledger, Price, Profile, Request, Work};
 use crate::fetch::ego::Round;
 use crate::model::v1::{RunId, V1};
@@ -348,6 +348,7 @@ impl Supervisor {
         &mut self,
         mut event: Dispatch,
         request: Request,
+        final_check: Option<&dyn Fn(&str) -> bool>,
         invoke: impl FnOnce(&mut Self) -> Result<Response>,
     ) -> Result<String> {
         self.gate()?;
@@ -362,8 +363,8 @@ impl Supervisor {
             self.persist()?;
             return Ok(answer);
         }
-        let review = event.role == Role::Review;
-        let work = if review {
+        // Intermediate section reviews leave the terminal review reservation intact.
+        let work = if final_check.is_some() {
             Work::Review
         } else {
             Work::Supplement(format!("operation-{}", p.operation + 1))
@@ -380,7 +381,7 @@ impl Supervisor {
         p.models[index].elapsed_ms = Some(start.elapsed().as_millis() as u64);
         let accepted = result
             .as_ref()
-            .is_ok_and(|r| !review || crate::ai::review_passed(&r.text));
+            .is_ok_and(|r| final_check.is_none_or(|check| check(&r.text)));
         let settlement = budget(p.ledger.finish(
             now,
             ticket,
