@@ -23,8 +23,11 @@ impl LinkKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AiBackend {
+    #[serde(alias = "claude")]
     Claude,
+    #[serde(alias = "codex")]
     Codex,
+    #[serde(alias = "gemini")]
     Gemini,
 }
 
@@ -249,6 +252,10 @@ pub struct RunState {
     #[serde(skip)]
     pub assets_dir: PathBuf,
     pub backend: AiBackend,
+    #[serde(default)]
+    pub settings: crate::ai::Settings,
+    #[serde(default)]
+    pub lesson_goal: String,
     pub budget: BudgetConfig,
     pub extra_urls: Vec<String>,
     pub extra_notes: Vec<String>,
@@ -293,6 +300,8 @@ impl RunState {
             run_dir,
             assets_dir,
             backend,
+            settings: Default::default(),
+            lesson_goal: String::new(),
             budget,
             extra_urls: Vec::new(),
             extra_notes: Vec::new(),

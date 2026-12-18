@@ -1,3 +1,4 @@
+import { modelScript } from "./codex-fixture.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -129,7 +130,9 @@ async function measure(fixture, cwd, omitLinked) {
       tool === "ego-browser" ? "browser-fixture" : "benchmark-model";
     writeFileSync(
       join(cwd, tool),
-      `#!/bin/sh\nexec "$NODE" "$TESTS/${script}.mjs" ${tool} "$@"\n`,
+      tool === "codex"
+        ? modelScript("benchmark-model")
+        : `#!/bin/sh\nexec "$NODE" "$TESTS/${script}.mjs" ${tool} "$@"\n`,
       { mode: 0o700 },
     );
   }

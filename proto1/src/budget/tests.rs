@@ -392,3 +392,34 @@ fn frame_waits_and_retries_survive_restart_without_blocking_healthy_probes() {
         Ok(Duration::from_millis(100))
     );
 }
+
+#[test]
+fn charge_actual_review_size_and_retry_unpublished_draft() {
+    let mut l = Ledger::new(Profile::Quick, 0, CALL, ZERO);
+    let review = Request {
+        estimated_input: 300,
+        max_output: 100,
+        images: 0,
+    };
+    let ticket = l.reserve(ZERO, &[(Work::Review, review)]).unwrap()[0];
+    l.finish(ZERO, ticket, true, None, Price::Unknown).unwrap();
+    assert!(l.reviewed());
+    l.discard_unpublished_review();
+    assert!(!l.reviewed());
+    assert_eq!(l.usage().tokens, 400);
+    let retry = l.reserve(ZERO, &[(Work::Review, review)]).unwrap()[0];
+    l.finish(ZERO, retry, true, None, Price::Unknown).unwrap();
+    assert!(l.reviewed());
+    assert_eq!(l.usage().tokens, 800);
+
+    let mut l = Ledger::new(Profile::Quick, 0, CALL, ZERO);
+    let oversized = Request {
+        estimated_input: 60_000,
+        ..review
+    };
+    assert_eq!(
+        l.reserve(ZERO, &[(Work::Review, oversized)]),
+        Err(Denied::CheckpointRequired)
+    );
+    assert!(l.attempts().is_empty());
+}

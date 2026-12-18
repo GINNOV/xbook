@@ -2,6 +2,7 @@ mod child;
 pub mod dashboard;
 pub mod recovery;
 
+use crate::ai::{Cache, Dispatch, Response, Role};
 use crate::budget::{Ledger, Price, Profile, Request, Work};
 use crate::fetch::ego::Round;
 use crate::model::v1::{RunId, V1};
@@ -62,6 +63,8 @@ pub struct Progress {
     pub space: bool,
     ledger: Ledger,
     #[serde(default)]
+    pub models: Vec<Dispatch>,
+    #[serde(default)]
     pub frames: dashboard::Frames,
     #[serde(default)]
     pub questions: Vec<crate::sampling::QuestionRecord>,
@@ -70,6 +73,8 @@ pub struct Progress {
 #[derive(Debug, Default)]
 pub struct Supervisor {
     progress: Option<Progress>,
+    // Never carry answers across runs or serialize them in a checkpoint.
+    answers: std::collections::HashMap<String, String>,
     live: dashboard::Dashboard,
     resume_requested: bool,
     path: PathBuf,
@@ -105,6 +110,7 @@ impl Supervisor {
                         .finish(Duration::ZERO, ticket, false, None, Price::Unknown),
                 )?;
             }
+            p.ledger.discard_unpublished_review();
             budget(p.ledger.resume(p.ledger.profile(), Duration::ZERO))?;
             p
         } else {
@@ -116,6 +122,7 @@ impl Supervisor {
                 space: false,
                 frames: Default::default(),
                 questions: vec![],
+                models: vec![],
                 ledger: Ledger::new(
                     profile,
                     0,
@@ -336,28 +343,56 @@ impl Supervisor {
         budget(self.progress.as_mut().unwrap().ledger.charge(now, item))
     }
 
-    pub fn model(&mut self, cmd: &mut Command, input: String, images: usize) -> Result<Output> {
+    pub fn model(
+        &mut self,
+        mut event: Dispatch,
+        request: Request,
+        invoke: impl FnOnce(&mut Self) -> Result<Response>,
+    ) -> Result<String> {
         self.gate()?;
         let now = self.now();
         let p = self.progress.as_mut().unwrap();
-        let request = Request {
-            estimated_input: input.len().div_ceil(4) as u64,
-            max_output: 4096,
-            images: images as u32,
+        let key = event.key.as_str().to_owned();
+        let cacheable = matches!(event.cache, Cache::Miss);
+        if cacheable && let Some(answer) = self.answers.get(&key).cloned() {
+            event.cache = Cache::Hit;
+            event.elapsed_ms = Some(0);
+            p.models.push(event);
+            self.persist()?;
+            return Ok(answer);
+        }
+        let review = event.role == Role::Review;
+        let work = if review {
+            Work::Review
+        } else {
+            Work::Supplement(format!("operation-{}", p.operation + 1))
         };
-        let work = Work::Supplement(format!("operation-{}", p.operation + 1));
         let ticket = budget(p.ledger.reserve(now, &[(work, request)]))?[0];
+        event.ticket = Some(ticket);
+        let index = p.models.len();
+        p.models.push(event);
         self.dispatch()?;
-        let out = self.execute(cmd, input, Duration::from_secs(300), None);
+        let start = Instant::now();
+        let result = invoke(self);
         let now = self.now();
-        budget(self.progress.as_mut().unwrap().ledger.finish(
+        let p = self.progress.as_mut().unwrap();
+        p.models[index].elapsed_ms = Some(start.elapsed().as_millis() as u64);
+        let accepted = result
+            .as_ref()
+            .is_ok_and(|r| !review || crate::ai::review_passed(&r.text));
+        let settlement = budget(p.ledger.finish(
             now,
             ticket,
-            out.as_ref().is_ok_and(|o| o.status.success()),
-            None,
+            accepted,
+            result.as_ref().ok().and_then(|r| r.tokens),
             Price::Unknown,
-        ))?;
+        ));
         self.persist()?;
-        out
+        settlement?;
+        let answer = result?.text;
+        if cacheable {
+            self.answers.insert(key, answer.clone());
+        }
+        Ok(answer)
     }
 }

@@ -1,3 +1,4 @@
+import { codexFixture } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,9 +26,7 @@ function fixture(t, maxFrames = 0) {
   writeFileSync(join(cwd, "ego-browser"), '#!/bin/sh\nexec node "$FIXTURE"\n', {
     mode: 0o700,
   });
-  writeFileSync(
-    join(cwd, "codex"),
-    String.raw`#!/bin/sh
+  const model = String.raw`
 prompt=$(cat)
 case "$prompt" in
   *"Analyse evidence segments"*)
@@ -50,15 +49,22 @@ case "$prompt" in
     printf '%s\n' '---' 'title: Example' '---' '# Test' '> [!summary]' '> - Example' '## Source' "$EXTRA" ;;
   *) exit 1 ;;
 esac
-`,
-    { mode: 0o700 },
-  );
+`;
   writeFileSync(join(cwd, "tesseract"), "#!/bin/sh\necho header\n", {
     mode: 0o700,
   });
   return {
     cwd,
     run(url, env = {}, options = []) {
+      writeFileSync(
+        join(cwd, "codex"),
+        codexFixture(model, {
+          ANALYST: join(import.meta.dirname, "evidence-model.mjs"),
+          REVIEW: "PASS",
+          ...env,
+        }),
+        { mode: 0o700 },
+      );
       return spawnSync(
         binary,
         ["run", "--max-frames", String(maxFrames), ...options, url],
@@ -66,8 +72,6 @@ esac
           encoding: "utf8",
           cwd,
           env: {
-            ANALYST: join(import.meta.dirname, "evidence-model.mjs"),
-            REVIEW: "PASS",
             PATH: cwd + ":" + process.env.PATH,
             FIXTURE: join(import.meta.dirname, "browser-fixture.mjs"),
             ...env,

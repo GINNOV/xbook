@@ -1,3 +1,4 @@
+import { modelScript } from "./codex-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
@@ -27,11 +28,19 @@ function replay(
   write("Cargo.toml", "");
   write("responses.json", JSON.stringify(responses));
   for (const [name, data] of Object.entries(files)) write(name, data);
+  const FRAME_PLAN = JSON.stringify({
+    frames: times.map((timestamp_sec) => ({
+      timestamp_sec,
+      reason: "Terminal",
+    })),
+  });
   for (const tool of ["ego-browser", "codex", ...(ocr ? ["tesseract"] : [])]) {
     const script = tool === "ego-browser" ? "browser-fixture" : "visual-reader";
     writeFileSync(
       join(cwd, tool),
-      `#!/bin/sh\nexec "$NODE" "$TESTS/${script}.mjs" ${tool} "$@"\n`,
+      tool === "codex"
+        ? modelScript("visual-reader", { FRAME_PLAN })
+        : `#!/bin/sh\nexec "$NODE" "$TESTS/${script}.mjs" ${tool} "$@"\n`,
       { mode: 0o700 },
     );
   }
@@ -59,12 +68,7 @@ function replay(
         PATH: cwd,
         NODE: process.execPath,
         TESTS: import.meta.dirname,
-        FRAME_PLAN: JSON.stringify({
-          frames: times.map((timestamp_sec) => ({
-            timestamp_sec,
-            reason: "Terminal",
-          })),
-        }),
+        FRAME_PLAN,
       },
     },
   );

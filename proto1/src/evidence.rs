@@ -6,7 +6,7 @@ mod projection;
 #[cfg(test)]
 mod tests;
 
-use crate::ai::call_text;
+use crate::ai;
 use crate::model::{LinkKind, RunState, extract_x_status_id, extract_youtube_id, v1::*};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -216,13 +216,13 @@ impl Outline {
     fn analyse(
         &mut self,
         batch: &mut Batch<'_>,
-        ask: &mut impl FnMut(&str) -> Result<String>,
+        ask: &mut impl FnMut(&str, &[Segment]) -> Result<String>,
     ) -> Result<()> {
         if batch.owned.is_empty() {
             return Ok(());
         }
         let first = self.segments.len() - batch.owned.len();
-        let answers = ask(&batch.prompt).and_then(|raw| {
+        let answers = ask(&batch.prompt, &self.segments[first..]).and_then(|raw| {
             ensure!(raw.len() <= OUTPUT, "Oversized analysis");
             Ok(serde_json::from_str::<Vec<Answer>>(&raw)?)
         });
@@ -314,7 +314,8 @@ fn index(
     source_id: SourceId,
     window: usize,
     conversation: Option<&comments::Conversation>,
-    mut ask: impl FnMut(&str) -> Result<String>,
+    split_comments: bool,
+    mut ask: impl FnMut(&str, &[Segment]) -> Result<String>,
 ) -> Result<Outline> {
     let capacity = window
         .checked_sub(RESERVE)
@@ -341,6 +342,9 @@ fn index(
         owned: vec![],
     };
     for doc in docs {
+        if split_comments && doc.source == "comments" {
+            result.analyse(&mut batch, &mut ask)?;
+        }
         let mut attribution = None;
         let ranges = conversation
             .map(|c| c.sections(doc))
@@ -423,6 +427,9 @@ fn index(
                 start = end;
             }
         }
+        if split_comments && doc.source == "comments" {
+            result.analyse(&mut batch, &mut ask)?;
+        }
     }
     result.analyse(&mut batch, &mut ask)?;
     if let Some(conversation) = conversation {
@@ -459,7 +466,8 @@ pub fn prepare(state: &mut RunState) -> Result<Outline> {
         source_id(state)?,
         state.budget.analysis_bytes,
         conversation.as_ref(),
-        |prompt| call_text(state, prompt),
+        state.settings.split_analysis(),
+        |prompt, segments| ai::analyse(state, prompt, segments),
     )?;
     state.jobs.gate()?;
     if state.artifact_path("outline").try_exists()? {

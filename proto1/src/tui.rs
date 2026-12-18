@@ -97,6 +97,10 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                 default_backend,
                 Default::default(),
             );
+            if state.is_some() {
+                options.goal.clear();
+            }
+            next.lesson_goal = options.goal.clone();
             options.apply(&mut next);
             state = Some(next);
             continue;
@@ -126,7 +130,10 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                 match cmd {
                     "g" => {
                         options.goal =
-                            prompt_line("Goal (triage, tutorial, dense demonstration or blank): ")?
+                            prompt_line("Goal (triage, tutorial, dense demonstration or blank): ")?;
+                        if let Some(st) = &mut state {
+                            st.lesson_goal = options.goal.clone();
+                        }
                     }
                     "p" | "profile" => {
                         let name = prompt_line("Profile (quick, deep, comprehensive or auto): ")?;

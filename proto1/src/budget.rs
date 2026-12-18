@@ -232,6 +232,17 @@ impl Ledger {
             .map(|(i, a)| (Ticket(i), a))
     }
 
+    // A final ownership check or stage commit can fail after a passing verdict.
+    // On restore that draft is gone. Keep its charge and require a new review.
+    pub fn discard_unpublished_review(&mut self) {
+        if let Some(last) = self.attempts.last_mut()
+            && last.work == Work::Review
+            && last.succeeded == Some(true)
+        {
+            last.succeeded = Some(false);
+        }
+    }
+
     pub fn reviewed(&self) -> bool {
         !self.incomplete
             && self
@@ -435,9 +446,12 @@ impl Ledger {
             }
             match work {
                 Work::Review => {
-                    if batch.len() != 1 || request != &self.review {
+                    if batch.len() != 1 {
                         return Err(Denied::InvalidWork);
                     }
+                    // Replace the hold with the actual review request, never charge both.
+                    projected = self.usage();
+                    projected.reserve(*request);
                     if !self.ready_for_review() {
                         return Err(Denied::NotReadyForReview);
                     }
