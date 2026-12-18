@@ -57,6 +57,8 @@ impl AiBackend {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BudgetConfig {
+    #[serde(default)]
+    pub profile: crate::budget::Profile,
     pub max_comments: usize,
     pub max_links: usize,
     pub max_frames: usize,
@@ -65,10 +67,13 @@ pub struct BudgetConfig {
 
 impl Default for BudgetConfig {
     fn default() -> Self {
+        let profile = crate::budget::Profile::default();
+        let limits = profile.limits();
         Self {
-            max_comments: 30,
-            max_links: 3,
-            max_frames: 4,
+            profile,
+            max_comments: limits.comments as usize,
+            max_links: limits.pages as usize,
+            max_frames: limits.candidates as usize,
             max_chars_per_resource: 8_000,
         }
     }
@@ -292,6 +297,24 @@ impl RunState {
             debug_entries: Vec::new(),
             last_message: "Press Enter to create the note.".to_string(),
         }
+    }
+
+    pub fn previous_runs(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let number = self
+            .run_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix(&self.link_id))
+            .and_then(|suffix| suffix.strip_prefix('-'))
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(1);
+        (1..number).rev().map(|n| {
+            self.run_dir.with_file_name(if n == 1 {
+                self.link_id.clone()
+            } else {
+                format!("{}-{n}", self.link_id)
+            })
+        })
     }
 
     pub fn artifact_path(&self, suffix: &str) -> PathBuf {

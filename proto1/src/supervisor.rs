@@ -1,4 +1,5 @@
 mod child;
+pub mod dashboard;
 pub mod recovery;
 
 use crate::budget::{Ledger, Price, Profile, Request, Work};
@@ -14,7 +15,12 @@ use std::time::{Duration, Instant};
 
 // A single reader owns stdin across the menu and busy pipeline. Only the
 // controller consumes commands. An idle reader cannot steal the next prompt.
-static INPUT: OnceLock<Mutex<mpsc::Receiver<String>>> = OnceLock::new();
+struct Input {
+    rx: mpsc::Receiver<String>,
+    menu: std::collections::VecDeque<String>,
+}
+
+static INPUT: OnceLock<Mutex<Input>> = OnceLock::new();
 
 pub fn listen() {
     INPUT.get_or_init(|| {
@@ -26,12 +32,16 @@ pub fn listen() {
                 }
             }
         });
-        Mutex::new(rx)
+        Mutex::new(Input {
+            rx,
+            menu: Default::default(),
+        })
     });
 }
 
 pub fn line() -> Option<String> {
-    INPUT.get()?.lock().unwrap().recv().ok()
+    let mut input = INPUT.get()?.lock().unwrap();
+    input.menu.pop_front().or_else(|| input.rx.recv().ok())
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
@@ -51,11 +61,15 @@ pub struct Progress {
     pub attempt: RunId,
     pub space: bool,
     ledger: Ledger,
+    #[serde(default)]
+    frames: dashboard::Frames,
 }
 
 #[derive(Debug, Default)]
 pub struct Supervisor {
     progress: Option<Progress>,
+    live: dashboard::Dashboard,
+    resume_requested: bool,
     path: PathBuf,
     clock: Option<Instant>,
     pub cancel: Cancel,
@@ -67,7 +81,7 @@ fn budget<T>(r: Result<T, crate::budget::Denied>) -> Result<T> {
 }
 
 impl Supervisor {
-    pub fn open(root: &Path, resume: Option<RunId>) -> Result<Self> {
+    pub fn open(root: &Path, resume: Option<RunId>, profile: Profile) -> Result<Self> {
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -76,6 +90,7 @@ impl Supervisor {
         let path = root.join(".jobs.json");
         let progress = if let Some(run) = resume {
             let mut p: Progress = recovery::load(&path)?;
+            ensure!(p.ledger.profile() == profile, "Checkpoint profile changed");
             ensure!(p.run == run, "Checkpoint run changed");
             let pending = p
                 .ledger
@@ -97,11 +112,16 @@ impl Supervisor {
                 operation: 0,
                 attempt: RunId::new()?,
                 space: false,
+                frames: Default::default(),
                 ledger: Ledger::new(
-                    Profile::Deep,
+                    profile,
                     0,
                     Request {
-                        estimated_input: 50_000,
+                        estimated_input: if profile == Profile::Quick {
+                            10_000
+                        } else {
+                            50_000
+                        },
                         max_output: 2048,
                         images: 0,
                     },
@@ -147,27 +167,60 @@ impl Supervisor {
     }
 
     fn poll(&mut self) -> Cancel {
-        if self.cancel == Cancel::Active
-            && let Some(input) = INPUT.get()
-        {
-            let rx = input.lock().unwrap();
-            while let Ok(cmd) = rx.try_recv() {
+        if let Some(input) = INPUT.get() {
+            let mut input = input.lock().unwrap();
+            // Bound input per turn so a long script cannot starve the child.
+            for _ in 0..64 {
+                let Ok(cmd) = input.rx.try_recv() else { break };
                 match cmd.trim() {
-                    "pause" | "p" => {
+                    "inspect" | "i" => self.inspect(),
+                    "p" if !input.menu.is_empty() => input.menu.push_back(cmd),
+                    "pause" | "p" if self.cancel == Cancel::Active => {
                         eprintln!("Pause requested");
                         self.cancel = Cancel::Pause;
-                        break;
                     }
-                    "stop" | "s" => {
+                    "resume" if self.cancel == Cancel::Pause => {
+                        eprintln!("Resume requested · waiting for checkpoint");
+                        self.resume_requested = true;
+                    }
+                    "stop" | "s" if matches!(self.cancel, Cancel::Active | Cancel::Pause) => {
                         eprintln!("Stop requested");
                         self.cancel = Cancel::Stop;
-                        break;
                     }
-                    _ => {}
+                    _ => input.menu.push_back(cmd),
                 }
             }
         }
         self.cancel
+    }
+
+    pub fn inspect(&self) {
+        eprintln!("Inspect · latest progress");
+        self.show();
+    }
+
+    pub fn wait_for_resume(&mut self) -> bool {
+        self.live.paused = true;
+        eprintln!("Paused at checkpoint. Type inspect, resume or stop");
+        if self.resume_requested {
+            return true;
+        }
+        loop {
+            let cmd = line();
+            match cmd.as_deref().map(str::trim) {
+                Some("resume") => {
+                    eprintln!("Resume requested");
+                    return true;
+                }
+                Some("stop" | "s") | None => {
+                    self.cancel = Cancel::Stop;
+                    eprintln!("Stopped at checkpoint");
+                    return false;
+                }
+                Some("inspect" | "i") => self.inspect(),
+                _ => eprintln!("Paused. Type inspect, resume or stop"),
+            }
+        }
     }
 
     pub fn gate(&mut self) -> Result<()> {
@@ -206,6 +259,18 @@ impl Supervisor {
             .saturating_sub(p.ledger.active());
         let deadline = Instant::now() + timeout.min(limit);
         let mut last_save = Instant::now();
+        let kind = if round.is_some() {
+            "browser"
+        } else if p.ledger.pending().next().is_some() {
+            "model"
+        } else {
+            "local"
+        };
+        if self.live.task.is_empty() {
+            self.live.task = "Verify checkpoint";
+        }
+        self.live.wait = Some((kind, last_save));
+        self.show();
         let result = child::run(cmd, input, || {
             if Instant::now() >= deadline && self.cancel == Cancel::Active {
                 eprintln!("Deadline exceeded. Stop requested");
@@ -214,10 +279,11 @@ impl Supervisor {
             if self.cancel == Cancel::Active && last_save.elapsed() >= Duration::from_secs(1) {
                 self.persist()?;
                 last_save = Instant::now();
+                self.show();
             }
             let cancel = self.poll();
             if let Some(r) = round.as_deref_mut() {
-                r.poll(cancel)?;
+                r.poll(cancel, &mut self.live.player)?;
                 if r.terminal() {
                     return Ok(true);
                 }
@@ -227,10 +293,11 @@ impl Supervisor {
         let result = result.and_then(|out| {
             let cancel = self.poll();
             if let Some(r) = &mut round {
-                r.poll(cancel)?;
+                r.poll(cancel, &mut self.live.player)?;
             }
             Ok(out)
         });
+        self.live.wait = None;
         if self.cancel != Cancel::Active {
             if let Some(r) = round {
                 if r.cancelled {

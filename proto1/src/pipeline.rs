@@ -77,7 +77,7 @@ fn drive(
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&state.run_dir)?;
         fs::create_dir(&state.assets_dir)?;
-        state.jobs = Supervisor::open(&state.run_dir, None)?;
+        state.jobs = Supervisor::open(&state.run_dir, None, state.budget.profile)?;
         recovery::checkpoint(state)?;
     } else if !resume {
         ensure!(
@@ -112,18 +112,11 @@ fn drive(
             if state.jobs.cancel != Cancel::Pause {
                 return result;
             }
-            eprintln!("Paused at checkpoint. Type resume or stop");
-            loop {
-                match supervisor::line().as_deref().map(str::trim) {
-                    Some("resume") => break,
-                    Some("stop" | "s") | None => {
-                        eprintln!("Stopped at checkpoint");
-                        return result;
-                    }
-                    _ => {}
-                }
+            if !state.jobs.wait_for_resume() {
+                return result;
             }
             reopen(state)?;
+            eprintln!("Resume confirmed");
         }
     }
     Ok(())
@@ -136,6 +129,7 @@ fn execute_stage(
 ) -> Result<()> {
     state.set_stage(stage, StageStatus::Running);
     state.last_message = format!("Running Stage {}: {}...", stage.number(), stage.label());
+    supervisor::dashboard::stage(state, stage);
     on_progress(state);
 
     let t0 = Instant::now();
@@ -170,6 +164,7 @@ fn execute_stage(
             );
             state.set_stage(stage, timed_status);
             crate::debug_log::flush_debug_file(state)?;
+            supervisor::dashboard::stage(state, stage);
             on_progress(state);
             Ok(())
         }
@@ -186,6 +181,7 @@ fn execute_stage(
                 "Stage failed",
                 format!("Error after {:.1}s: `{}`", elapsed, message),
             );
+            supervisor::dashboard::stage(state, stage);
             on_progress(state);
             Err(err)
         }
@@ -774,6 +770,7 @@ Return ONLY valid JSON:
                     ),
                 );
 
+                state.jobs.frames().planned = plan.frames.len().min(state.budget.max_frames);
                 for (idx, target) in plan
                     .frames
                     .into_iter()
@@ -807,6 +804,7 @@ Return ONLY valid JSON:
                         continue;
                     }
 
+                    state.jobs.frames().captured += 1;
                     // Visually inspect the extracted frame to confirm it's not a useless talking head / blank slide
                     let inspect_prompt = format!(
                         r#"Inspect this real video frame extracted at [{ts_fmt}] (selected because: "{reason}").
@@ -831,6 +829,7 @@ Return ONLY valid JSON:
                         .and_then(|raw| parse_json_from_llm::<FrameInspection>(&raw))
                     {
                         Ok(insp) => {
+                            state.jobs.frames().inspected += 1;
                             if !insp.keep {
                                 rejected_notes.push(format!(
                                     "- `[{}]` `{}` rejected by visual check: {}",
@@ -914,7 +913,7 @@ Return ONLY valid JSON:
     // 3. Render Rust editorial markup annotations onto any visual that has annotations
     let mut annotated_count = 0usize;
     for vis in state.visuals.iter_mut() {
-        if vis.annotations.is_empty() {
+        if !state.budget.profile.limits().annotations || vis.annotations.is_empty() {
             continue;
         }
         let src_abs = state.run_dir.join(&vis.rel_path);

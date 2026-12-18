@@ -45,8 +45,8 @@ async function inspectPage(final = false) {
   }
   if (new URL(await page.url()).href.split("#")[0] !== navigation.href)
     throw new Failure("unverified_navigation");
-  const reason = await page.evaluate(
-    ({ href, video, final }) => {
+  const observation = await page.evaluate(
+    ({ href, video, final, observe }) => {
       const current = new URL(location.href);
       current.hash = "";
       if (current.href !== href) return "unverified_navigation";
@@ -79,15 +79,30 @@ async function inspectPage(final = false) {
         )
           return "wrong_source";
       }
+      if (observe) {
+        const v = document.querySelector("ytd-watch-flexy video");
+        const ad = document.querySelector(".ad-showing, .ad-interrupting");
+        let state = "loading";
+        if (ad) state = "ad";
+        else if (v?.seeking) state = "seeking";
+        else if (v && v.readyState < 2) state = "buffering";
+        else if (v) state = v.paused ? "paused" : "playing";
+        return {
+          state,
+          actual: !ad && Number.isFinite(v?.currentTime) ? v.currentTime : null,
+        };
+      }
       return null;
     },
     {
+      observe: action.type === "frame",
       href: navigation.href,
       final,
       video: ["youtube", "frame"].includes(action.type) ? action.id : null,
     },
   );
-  if (reason) throw new Failure(reason);
+  if (observation?.state) await emit("heartbeat", { player: observation });
+  else if (observation) throw new Failure(observation);
 }
 let sequence = 0;
 let command = 0;
