@@ -202,3 +202,29 @@ fn reject_unsupported_comment_timelines() {
         [0, 100]
     );
 }
+
+#[test]
+fn retry_keeps_only_unchanged_caption_identity() -> Result<()> {
+    let run = RunId::new()?;
+    let analyse = |last: &str| {
+        index(
+            &[Document {
+                name: "transcript.md".into(),
+                source: "transcript",
+                kind: EvidenceKind::Transcript,
+                text: format!("[0:01] Stage one file\n[5:00] {last}"),
+            }],
+            run,
+            SourceId::YouTube("12345678901".into()),
+            24576,
+            None,
+            |_| Ok("[]".into()),
+        )
+    };
+    let first = analyse("Initial")?;
+    let mut retry = analyse("Revised")?;
+    retry.reuse_caption_ids(&first);
+    assert_eq!(retry.sections[0].section_id, first.sections[0].section_id);
+    assert_ne!(retry.sections[1].section_id, first.sections[1].section_id);
+    Ok(())
+}

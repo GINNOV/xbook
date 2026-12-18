@@ -177,6 +177,33 @@ struct Batch<'a> {
 }
 
 impl Outline {
+    // A retry must not orphan questions or reset per-topic limits. Compare
+    // owned evidence (including run, source and offsets), never model prose.
+    fn reuse_caption_ids(&mut self, previous: &Outline) {
+        let mut old = previous
+            .sections
+            .iter()
+            .filter(|s| s.source == "transcript");
+        for section in self
+            .sections
+            .iter_mut()
+            .filter(|s| s.source == "transcript")
+        {
+            let Some(prior) = old.next() else { break };
+            let Some(before) = previous.segments.get(prior.segments.clone()) else {
+                continue;
+            };
+            let now = &self.segments[section.segments.clone()];
+            if before
+                .iter()
+                .map(|p| &p.evidence)
+                .eq(now.iter().map(|p| &p.evidence))
+            {
+                section.section_id = prior.section_id;
+            }
+        }
+    }
+
     pub fn read(state: &mut RunState) -> Result<Self> {
         // Individual stage shortcuts and pre-outline checkpoints may skip stage 4.
         let file = state.artifact_path("outline");
@@ -435,6 +462,10 @@ pub fn prepare(state: &mut RunState) -> Result<Outline> {
         |prompt| call_text(state, prompt),
     )?;
     state.jobs.gate()?;
+    if state.artifact_path("outline").try_exists()? {
+        let previous = serde_json::from_slice(&fs::read(state.artifact_path("outline"))?)?;
+        outline.reuse_caption_ids(&previous);
+    }
     if let Some(report) = &outline.comments {
         fs::write(state.artifact_path("comment_analysis"), report.markdown()?)?;
     }

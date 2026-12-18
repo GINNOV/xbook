@@ -172,7 +172,10 @@ async function measure(fixture, cwd, omitLinked) {
     throw Error("Late transcript fact was lost or moved inside the preview");
   const outline = JSON.parse(read(join(dir, id + "_outline.json")));
   const { sections, segments, gaps } = outline;
-  if (segments.some((s) => !s.analysed) || gaps.some((gap) => gap.analysis))
+  if (
+    !fixture.expectPartial &&
+    (segments.some((s) => !s.analysed) || gaps.some((gap) => gap.analysis))
+  )
     throw Error("Incomplete segment analysis");
   const objectives = [];
   for (const [key, fact] of Object.entries(fixture.late ?? {})) {
@@ -207,6 +210,9 @@ async function measure(fixture, cwd, omitLinked) {
   }
   const bundle = read("bundle");
   fixture.inspect?.({
+    coverage: JSON.parse(read(join(dir, id + "_coverage.json"))),
+    directory: join(cwd, dir),
+    metrics,
     jobs: JSON.parse(JSON.parse(read(join(dir, ".jobs.json")))[1]),
     outline,
     bundle,
@@ -269,7 +275,7 @@ export async function replayEvidence(fixture, omitLinked = false) {
   try {
     return await measure(fixture, cwd, omitLinked);
   } finally {
-    rmSync(cwd, { recursive: true, force: true });
+    if (!fixture.keep) rmSync(cwd, { recursive: true, force: true });
   }
 }
 

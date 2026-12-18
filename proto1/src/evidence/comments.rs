@@ -252,6 +252,10 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn disposition_count(&self) -> usize {
+        self.dispositions.len()
+    }
+
     pub(super) fn selection(&self, section: usize) -> Option<(Role, &str)> {
         self.dispositions
             .iter()
