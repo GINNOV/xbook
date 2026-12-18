@@ -170,7 +170,9 @@ fn execute_stage(
         }?;
         state.jobs.gate()?;
         if stage == StageId::Synthesize {
-            state.jobs.verify_space(&state.run_dir, true)?;
+            state
+                .jobs
+                .verify_space(&state.run_dir, crate::fetch::ego::SpaceAction::Finish)?;
         }
         destination.check()?;
         Ok(status)

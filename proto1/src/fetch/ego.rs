@@ -19,6 +19,20 @@ const SCRIPT: &str = concat!(
 
 const OWNERSHIP: &str = include_str!("ego/ownership.mjs");
 
+#[derive(serde::Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceAction {
+    Check,
+    Replace,
+    Finish,
+}
+
+#[derive(PartialEq)]
+pub enum Space {
+    Owned,
+    Missing,
+}
+
 pub struct Round {
     exchange: Exchange,
     saved: Option<Value>,
@@ -229,45 +243,51 @@ impl Supervisor {
         Ok(bytes)
     }
 
-    pub fn verify_space(&mut self, run: &Path, finish: bool) -> Result<()> {
+    pub fn verify_space(&mut self, run: &Path, action: SpaceAction) -> Result<Space> {
         if !self.progress().space {
-            return Ok(());
+            return Ok(Space::Owned);
         }
         let operation = self.dispatch()?;
         let mut round = Round::new(Exchange::new(run, self.progress().run, operation)?);
         let receipt = round.exchange.media();
-        let script = ownership_script(&self.space_name(), finish, &receipt);
+        let script = ownership_script(&self.space_name(), &action, &receipt);
         let result = self.execute(
             &mut ego(),
             script,
             Duration::from_secs(10),
             Some(&mut round),
         );
-        if !result.is_ok_and(|out| out.status.success())
-            || fs::read(receipt).ok().as_deref() != Some(b"ok")
-        {
+        self.persist()?;
+        if !result.is_ok_and(|out| out.status.success()) {
             self.cancel = Cancel::Halt;
-            anyhow::bail!("Browser ownership or completion unconfirmed. No further actions");
+            anyhow::bail!("Ego Lite unavailable or interrupted. Browser ownership unconfirmed");
         }
-        if finish {
-            self.set_space(false)?;
+        match fs::read(receipt).ok().as_deref() {
+            Some(b"owned") => {
+                if action == SpaceAction::Finish {
+                    self.set_space(false)?;
+                }
+                Ok(Space::Owned)
+            }
+            Some(b"missing") if action == SpaceAction::Check => Ok(Space::Missing),
+            other => {
+                self.cancel = Cancel::Halt;
+                anyhow::bail!(match other {
+                    Some(b"ownership") =>
+                        "Browser or page ownership lost. Leave reader pages untouched",
+                    Some(b"access") => "Ego Lite requires sign-in or consent. Recovery stopped",
+                    _ => "Browser ownership or completion unconfirmed. No further actions",
+                })
+            }
         }
-        Ok(())
     }
 }
 
-fn ownership_script(name: &str, finish: bool, receipt: &Path) -> String {
+fn ownership_script(name: &str, action: &SpaceAction, receipt: &Path) -> String {
     format!(
-        r#"{OWNERSHIP}
-const fs = await import("node:fs/promises");
-const task = await ownedSpace({});
-const receipt = {};
-const dir = (await import("node:path")).dirname(receipt);
-if ((await fs.readdir(dir)).includes("command-1.json")) throw Error("Cancelled");
-if ({finish}) await task.finish({{keep: []}});
-await fs.writeFile(receipt, "ok", {{flag:"wx"}});
-"#,
+        "{OWNERSHIP}\nawait checkSpace({}, {}, {});",
         json!(name),
+        json!(action),
         json!(receipt)
     )
 }

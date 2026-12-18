@@ -488,11 +488,54 @@ input use `run --control`. To restart after stop, use
 `cargo run --locked -- resume <run-folder-name>` from `proto1/` with the folder name under the machine-local `runs/` directory.
 Only resume your own trusted local runs. Keep the hidden checkpoint files
 private. They contain run settings, input context and accounting.
-Resume verifies the saved evidence and any active browser space. A missing
-space or changed evidence blocks resume. Start a new capture in that case.
+Resume checks the run, source, stage markers, artifact hashes and saved usage.
+Changed evidence or inconsistent charges stop the run before browser lookup.
+An existing agent-owned space is reused. Takeover, reader pages, a failed or
+ambiguous lookup, sign-in or consent stop recovery. Leave those pages alone.
+
+Only a successful Ego Lite inventory with no matching space offers a replacement.
+Check the source and next stage in the prompt. Press Enter to leave the run
+dormant or type `replace` to continue in a background space. The CLI checks
+again before creating anything. The name stays bound to the same run, so an
+interruption after creation is safe to retry with `resume <folder>`. Completed
+stages stay complete. Browser checks use active time, waiting for your decision
+doesn't. New work uses the remaining budget. If a later stage extends a verified
+file such as the outline, its prior bytes stay in `.verified-<sha256>`.
 The controller waits up to 650 ms for cancellation before terminating its
 child. An in-flight browser call may still complete. Only a matching
 cancellation event confirms that the browser round stopped.
+
+### Replay a missing space offline (issue #116)
+
+Use stable Rust and Node 24. Install the repository dependencies once with
+`npm ci --ignore-scripts` at the repository root. From `proto1/` run
+
+```sh
+cargo build --locked
+node --test tests/controller.test.mjs
+node tests/recovery.mjs missing
+```
+
+The replay uses a disposable root and stand-ins for Ego Lite and Codex. It
+prints the stages, hashes, operation trace and ledger before the menu and
+again on exit, then deletes the fixture. The first resource request was
+interrupted. Expect eight verified artifacts, two model calls (overview and
+planner), one page charged and Stage 4 pending.
+
+1. Enter `resume yt_12345678901`. Press Enter to decline and Enter again to
+   return. No capture or model call runs. Type `q` to inspect the trace, or
+   continue in the same menu.
+2. Enter `resume yt_12345678901` and type `replace`. Stage 4 reads the guide.
+   After completion type `q`. Expect one creation, one guide retrieval, one
+   retry and five total calls including linked analysis, writing and review.
+   The controller checks all eight original digests and the extended outline.
+3. Run `node tests/recovery.mjs interrupt`. Accept as above. Creation succeeds
+   but its acknowledgement is lost. Press Enter and repeat the resume command.
+   Expect reuse without another prompt or creation. With `owned`, expect reuse
+   on the first attempt.
+4. Substitute `takeover`, `reader`, `unknown`, `access` or `changed` for
+   `missing` in separate runs. Each resume stops without creating a space or
+   retrieving a page. For `changed` the edited metadata fails verification.
 
 ### Replay destination and primary-content checks (issue #88)
 

@@ -1,3 +1,4 @@
+import { checkRecovery } from "./recovery-checks.mjs";
 import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { modelScript } from "./codex-fixture.mjs";
 import { screen } from "./visual-fixture.mjs";
@@ -235,3 +236,5 @@ test("stop during final ownership check cancels pending finish", async (t) => {
   assert.match(await proc.end(1), /Browser stop unconfirmed/);
   assert.doesNotMatch(f.trace(), /finish/);
 });
+
+test("restart at Stage 4 with eight verified artifacts", checkRecovery);

@@ -324,7 +324,9 @@ OFFLINE DRAFTS (no model, publication or replacement):
       Verify the moved draft or a historical snapshot and its managed links.
 
 While running, type pause, inspect, resume or stop and press Enter.
-Resume retries the interrupted stage after checkpoint verification.
+Resume verifies evidence and usage before the first unfinished stage.
+Only a confirmed missing Ego Lite space offers replacement. Type replace
+at that prompt to continue in the background, or Enter to stay stopped.
 Profile ceilings (links / comments / frame candidates / vision images)
   Quick 3/10/8/4     Deep 8/30/40/20     Comprehensive 8/30/100/40
 Frames are a sample. Research stops at depth 1 in Quick or 2 otherwise. Failed pages count.

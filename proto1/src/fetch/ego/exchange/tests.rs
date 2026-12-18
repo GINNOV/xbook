@@ -261,8 +261,9 @@ fn ego_loopback() -> Result<()> {
     server.join().unwrap()?;
     let cleanup = Exchange::new(&fixture.archive, fixture.run, 2)?;
     let receipt = cleanup.media();
-    let script = super::super::ownership_script(&name, true, &receipt);
+    let script =
+        super::super::ownership_script(&name, &super::super::SpaceAction::Finish, &receipt);
     ensure!(start(&mut super::super::ego(), &script)?.wait()?.success());
-    ensure!(fs::read(receipt)? == b"ok");
+    ensure!(fs::read(receipt)? == b"owned");
     Ok(())
 }

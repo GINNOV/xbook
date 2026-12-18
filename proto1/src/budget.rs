@@ -225,6 +225,20 @@ impl Ledger {
         &self.attempts
     }
 
+    pub fn valid_usage(&self, tickets: impl Iterator<Item = Ticket>) -> bool {
+        let limits = self.profile.limits();
+        let used = &self.research;
+        tickets.eq((0..self.attempts.len()).map(Ticket))
+            && used.comments <= limits.comments
+            && used.pages <= limits.pages
+            && used.targets.len() <= used.pages as usize
+            && used.candidates <= limits.candidates
+            && used.kept.values().all(|n| *n <= limits.kept_per_topic)
+            && used.retries.values().all(|n| *n <= limits.retries)
+            && used.recovery <= limits.recovery
+            && used.extra_edits <= limits.extra_edits
+    }
+
     /// On restore, reconcile interrupted dispatches before retrying them.
     pub fn pending(&self) -> impl Iterator<Item = (Ticket, &Attempt)> {
         self.attempts
