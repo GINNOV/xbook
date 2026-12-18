@@ -1,3 +1,4 @@
+import { screen } from "./visual-fixture.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -169,13 +170,7 @@ for (const tool of ["codex", "tesseract"]) {
     "stalled " + tool + " stops without publishing partial work",
     async (t) => {
       const f = fixture(t);
-      writeFileSync(
-        f.file("input.png"),
-        Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-          "base64",
-        ),
-      );
+      await screen("Synthetic").png().toFile(f.file("input.png"));
       const proc = f.start(tool, [...run.slice(0, -1), "input.png"]);
       await proc.wait("stalled " + tool);
       proc.send("stop");

@@ -186,8 +186,10 @@ pub struct AnnotationSpec {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    /// Short callout label (<= 48 chars)
+    /// Short callout label (<= 45 chars)
     pub label: String,
+    #[serde(default)]
+    pub step: String,
     /// Optional color name: "amber" | "cyan" | "red" | "green"
     #[serde(default = "default_color")]
     pub color: String,
@@ -211,6 +213,8 @@ pub struct VisualAsset {
     pub description: String,
     /// Why this visual earns a spot in the note
     pub relevance: String,
+    #[serde(default)]
+    pub source: Option<crate::visual::Source>,
     /// Annotations applied (if any)
     pub annotations: Vec<AnnotationSpec>,
 }

@@ -11,6 +11,7 @@ mod pipeline;
 mod profile;
 mod supervisor;
 mod tui;
+mod visual;
 
 use anyhow::Result;
 use model::{AiBackend, BudgetConfig, RunState};

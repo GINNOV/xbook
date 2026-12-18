@@ -192,7 +192,10 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
             let body = p.markdown();
             md.push_str(&format!("## {tag}\n\n{body}"));
             candidates.extend(extract_urls_from_text(&body, &tag));
-            for url in p.photo_urls.iter().chain(&p.video_thumb_urls) {
+            if !p.video_thumb_urls.is_empty() {
+                log_debug(state, "Ego Lite", "Skipped video poster", tag.clone());
+            }
+            for url in &p.photo_urls {
                 if media.len() >= 8
                     || (suffix == "comments" && reply_images >= 2)
                     || !media.insert(url.clone())
@@ -210,6 +213,7 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
                 let dest = state.assets_dir.join(&file);
                 match state.jobs.image(url, &dest) {
                     Ok(_) if find_duplicate_asset(&state.assets_dir, &dest).is_some() => {
+                        log_debug(state, "Ego Lite", "Skipped exact duplicate", file);
                         fs::remove_file(dest)?;
                     }
                     Ok(_) => {

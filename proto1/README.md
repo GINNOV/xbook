@@ -48,6 +48,40 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Replay the visual checks (issue #93)
+
+Use stable Rust, Node 24 or newer and Arial or DejaVu Sans Bold. Run
+`npm ci --ignore-scripts` at the repository root. From `proto1/`, run
+
+```sh
+git rev-parse HEAD
+KEEP_VISUALS=1 node --test tests/visual.test.mjs
+```
+
+The SHA identifies both the CLI and the fixture. The three printed folders
+contain disposable inputs, a call log and `runs/<id>/`. Omit `KEEP_VISUALS`
+to remove the folders automatically. The CLI sees only local stand-ins.
+
+1. Compare the terminal assets at 40s and 70s. The last line changes from
+   `--jobs 7` to `--jobs 8`. Only these two frames appear in `calls`, once
+   per reader. Check `_debug.md` for the corrupt, blank, blurred, identical
+   and recompressed captures.
+2. In Deep, compare `assets/input_image.png` and `assets/input_image_annotated.png`.
+   Match 1 Gateway, 2 Queue and 3 Worker to the steps in `_note.md`.
+   Check `_image_sources.md` for both SHA-256 hashes, original dimensions,
+   normalized rectangles, attached caption and separate readings. The raw
+   OCR mistake `--force` stays out of the writer input and note.
+3. In Quick, the same diagram has only an original, even when the stand-in
+   suggests boxes. OCR reports unavailable and the visual transcription survives.
+
+The local checks use sharp edges and repeated horizontal transitions to
+estimate readability and text density. The terminal fixture distinguishes a
+JPEG quality change from a changed digit using small regions of the reduced
+image. Faint or very small text can still be missed. Callouts require visible
+detail, a label in the transcription and a matching step. When OCR locates
+a label word with high confidence, its center must also fall in the box.
+Check the placement manually when reviewing real images.
+
 ### Test the launcher and progress (issue #90)
 
 Use stable Rust and Node 24 or newer. Install the locked npm dependencies at
@@ -70,8 +104,8 @@ contains only stand-ins. It uses no browser, account or model.
    within 250 ms, before the delayed worker confirms cancellation. Inspection
    shows the Branches chapter, 00:20 target, 18.25 s observed time and buffering.
    After pause, resume and stop, the saved transcript survives. Restart should
-   report four attempts across runs of the stage, two captures, two inspections,
-   one distinct retained frame and zero embeds.
+   report four attempts across runs of the stage, two captures, one filtered duplicate,
+   one inspection, one retained frame and zero embeds.
 
 For normal use paste a bookmark, choose a goal with `g` or override with `p`,
 then press Enter. The direct equivalents are `--goal "triage"` and
