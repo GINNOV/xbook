@@ -193,36 +193,35 @@ impl Supervisor {
             Duration::from_secs(120),
             Some(&mut round),
         );
-        // Fail closed on missing terminal evidence, child failure or bad sequence.
-        if self.cancel == Cancel::Active {
-            self.cancel = Cancel::Halt;
-        }
-        let out = result.context("Ego Lite round failed")?;
-        ensure!(
-            out.status.success(),
-            "Ego Lite failed. Check browser control and sign-in."
-        );
+        let exited = match result {
+            Ok(out) => out.status.success(),
+            Err(err) if self.cancel != Cancel::Active => return Err(err),
+            Err(_) => false,
+        };
         if let Some((error, stopped)) = round.failure {
-            let lower = error.to_ascii_lowercase();
-            if !stopped
-                && ![
-                    "control",
-                    "ownership",
-                    "takeover",
-                    "sign-in",
-                    "sign in",
-                    "consent",
-                ]
-                .iter()
-                .any(|term| lower.contains(term))
-            {
-                self.cancel = Cancel::Active;
+            // Only known gaps from a clean exit may continue. Never echo
+            // arbitrary event text, including details appended to a code.
+            if exited && !stopped {
+                if error == "unavailable: temporary" {
+                    anyhow::bail!("Ego Lite: unavailable: temporary");
+                }
+                let code = error.split(':').next().unwrap_or_default();
+                if matches!(
+                    code,
+                    "unsupported" | "unavailable" | "wrong_source" | "no_primary" | "invalid_media"
+                ) {
+                    anyhow::bail!("Ego Lite: {code}");
+                }
             }
-            anyhow::bail!("Ego Lite: {error}");
+            return Err(self.halt_browser(&error));
         }
-        ensure!(round.completed, "Ego Lite exited without a terminal event");
-        self.cancel = Cancel::Active;
-        let response = serde_json::from_value(round.saved.context("Missing capture")?)?;
+        if !exited || !round.completed {
+            return Err(self.halt_browser("unverified_capture"));
+        }
+        let response = round
+            .saved
+            .and_then(|value| serde_json::from_value(value).ok())
+            .ok_or_else(|| self.halt_browser("unverified_capture"))?;
         self.gate()?;
         Ok((response, round.exchange))
     }

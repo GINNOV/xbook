@@ -204,8 +204,10 @@ async function navigate() {
           verifyResponse(response, previous.href);
           if (params.frameId !== frame || params.type !== "Document")
             throw new Failure("unverified_navigation");
-          if ([401, 403, 407, 429].includes(response.status))
-            throw new Failure("access_required");
+          if ([401, 403, 407].includes(response.status))
+            throw new Failure("access_required: denied");
+          if (response.status === 429)
+            throw new Failure("access_required: rate_limit");
           if (
             action.type === "resource" &&
             [502, 503, 504].includes(response.status)

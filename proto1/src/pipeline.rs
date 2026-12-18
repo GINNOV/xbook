@@ -633,8 +633,7 @@ Return ONLY valid JSON:
     write_plan_artifact(state)?;
 
     let debug_body = format!(
-        "{}\n\n{} approved, {} skipped. See [[{}_plan]] for each decision.",
-        truncate_str(&state.link_plan.reasoning_summary, 250),
+        "{} approved, {} skipped. See [[{}_plan]] for each decision.",
         state.link_plan.pursue.len(),
         state.link_plan.skip.len(),
         state.link_id

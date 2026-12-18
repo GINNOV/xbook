@@ -50,20 +50,59 @@ async function inspectPage(final = false) {
       const current = new URL(location.href);
       current.hash = "";
       if (current.href !== href) return "unverified_navigation";
+      // Templates and closed dialogs can contain real login controls. Only
+      // ignore a barrier when it is hidden, never just because prose exists.
+      const visible = (el) => {
+        for (let n = el; n; n = n.parentElement) {
+          const style = document.defaultView.getComputedStyle(n);
+          if (
+            style.display === "none" ||
+            style.contentVisibility === "hidden" ||
+            style.opacity === "0" ||
+            (n === el && ["hidden", "collapse"].includes(style.visibility))
+          )
+            return false;
+        }
+        return true;
+      };
+      const shown = (selector) => {
+        const first = document.querySelector(selector);
+        if (!first || visible(first)) return first;
+        return [...document.querySelectorAll(selector)].find(visible);
+      };
+      const dialog = shown("[aria-modal=true], dialog[open]");
+      const labels = [
+        document.title,
+        shown("h1, [role=heading]")?.innerText,
+        dialog?.innerText,
+      ].map((text) => text?.trim() || "");
+      if (labels.some((s) => /^(access denied|forbidden)\b/i.test(s)))
+        return "access_required: denied";
       if (
-        document.querySelector(
-          'input[type=password], form[action*="login" i], form[action*="consent" i], iframe[src*="captcha" i], [aria-modal=true], dialog[open], ytd-player-error-message-renderer',
-        ) ||
-        /^(access denied|just a moment|sign in|log in|consent|verify (you|your)|before you continue|authentication required|captcha)/i.test(
-          document.title.trim(),
-        ) ||
-        /^(sign in|log in|please sign in|verify you|accept cookies|consent required|before you continue|access denied)/i.test(
-          document.querySelector("h1, [role=heading]")?.innerText.trim(),
+        shown('iframe[src*="captcha" i]') ||
+        labels.some((s) =>
+          /^(just a moment|verify (you|your)|captcha)\b/i.test(s),
         )
       )
+        return "access_required: challenge";
+      if (
+        shown('form[action*="consent" i]') ||
+        labels.some((s) =>
+          /^(accept cookies|consent|before you continue)\b/i.test(s),
+        )
+      )
+        return "access_required: consent";
+      if (
+        shown('input[type=password], form[action*="login" i]') ||
+        labels.some((s) =>
+          /^(please )?(sign in|log in|authentication required)\b/i.test(s),
+        )
+      )
+        return "access_required: sign_in";
+      if (dialog || shown("ytd-player-error-message-renderer"))
         return "access_required";
       if (
-        /^(page not found|404|forbidden|video unavailable|something went wrong)/i.test(
+        /^(page not found|404|video unavailable|something went wrong)/i.test(
           document.title.trim(),
         )
       )
@@ -158,9 +197,11 @@ async function checkpoint() {
 async function step(method, ...args) {
   await checkpoint();
   if (navigation && (method === "evaluate" || method === "waitForFunction")) {
-    if (action.type === "frame") await assertOwned();
+    const checkOwnership =
+      action.type === "frame" || action.type === "resource";
+    if (checkOwnership) await assertOwned();
     await inspectPage();
-    if (action.type === "frame") await assertOwned();
+    if (checkOwnership) await assertOwned();
     await checkpoint();
   }
   return page[method](...args);
@@ -846,6 +887,7 @@ async function resource() {
           const style = document.defaultView.getComputedStyle(n);
           if (
             style.display === "none" ||
+            style.contentVisibility === "hidden" ||
             style.visibility === "hidden" ||
             style.opacity === "0"
           )
@@ -984,7 +1026,8 @@ try {
   await checkpoint();
   await assertOwned();
   await inspectPage(true);
-  if (action.type === "frame") await assertOwned();
+  if (action.type === "frame" || action.type === "resource")
+    await assertOwned();
   await checkpoint();
   await emit("saved", { value: result });
   await checkpoint();
@@ -1004,14 +1047,17 @@ try {
               ? "ownership_lost"
               : "unverified_capture",
           );
-    if (failure.reason === "access_required") {
+    if (
+      [
+        "access_required",
+        "access_required: sign_in",
+        "access_required: consent",
+        "access_required: challenge",
+      ].includes(failure.reason)
+    ) {
       try {
         await assertOwned();
         await task.handOff();
-        failure = new Failure(
-          "access_required",
-          "Sign-in or consent required in Ego Lite",
-        );
       } catch {
         failure = new Failure("ownership_lost");
       }
