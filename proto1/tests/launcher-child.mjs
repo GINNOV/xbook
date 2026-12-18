@@ -1,3 +1,4 @@
+import { section } from "./draft-model.mjs";
 import { analyse } from "./evidence-model.mjs";
 // Disposable launcher probe. Stand in for Ego and Codex at their process boundaries.
 import {
@@ -28,7 +29,11 @@ if (process.argv[2] === "codex") {
   } else if (script.includes("Check the entire note")) {
     console.log("VERDICT: PASS");
   } else {
-    console.log("---\ntitle: Git\n---\n# Git\n> [!summary]\n## Source");
+    console.log(
+      JSON.stringify(
+        section(script, "---\ntitle: Git\n---\n# Git\n> [!summary]\n## Source"),
+      ),
+    );
   }
 } else if (!script.startsWith("const request = ")) {
   globalThis.useTaskSpace = () => ({

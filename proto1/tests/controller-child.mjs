@@ -1,3 +1,4 @@
+import { section } from "./draft-model.mjs";
 import { analyse } from "./evidence-model.mjs";
 // No browser or provider is connected. Exercise the embedded cooperative wait
 // and ownership checks, injecting protocol faults only at the child boundary.
@@ -40,7 +41,14 @@ if (tool === "tesseract") {
   } else if (input.includes("inspecting a real bookmarked image")) {
     console.log('{"visual_description":"Fixture","cleaned_text":"Synthetic"}');
   } else {
-    console.log("---\ntitle: Fixture\n---\n# Test\n> [!summary]\n## Source");
+    console.log(
+      JSON.stringify(
+        section(
+          input,
+          "---\ntitle: Fixture\n---\n# Test\n> [!summary]\n## Source",
+        ),
+      ),
+    );
   }
 } else {
   const match = input.match(/^const request = (.*);/);

@@ -1,3 +1,4 @@
+import { section } from "./draft-model.mjs";
 import { analyse } from "./evidence-model.mjs";
 // Stand-ins for Codex and Tesseract. Resolve attachments by actual bytes.
 // The only prose copied by the writer is delimited material in the prompt.
@@ -19,18 +20,23 @@ function observation() {
 
 function draft(bundle) {
   writeFileSync("bundle", bundle);
-  const claims = new Set();
-  let author = "";
-  for (const line of bundle.split("\n")) {
-    if (line.startsWith("=== FILE:")) author = "";
-    const handle = line.match(/^\[(@\w+)\]\(/);
-    if (handle) author = handle[1] + " ";
-    for (const [, fact] of line.matchAll(/«([^»]+)»/g))
-      claims.add(author + fact);
+  const claims = new Map();
+  const context = [];
+  for (const part of bundle.split(/(?=^\[\d+\] \w+ )/m)) {
+    const index = part.match(/^\[(\d+)\] /);
+    if (!index) continue;
+    const author = part.match(/^\[(@\w+)\]\(/m)?.[1];
+    const lines = [...part.matchAll(/«([^»]+)»/g)].map(([, fact]) =>
+      author ? author + " " + fact : fact,
+    );
+    const path = part.match(/^## Visual #\d+: `([^`]+)`/m)?.[1];
+    if (path) lines.push("![[" + path + "]]");
+    if (!lines.length) context.push(+index[1]);
+    for (const line of lines) {
+      if (!claims.has(line)) claims.set(line, []);
+      claims.get(line).push(+index[1]);
+    }
   }
-  const embeds = [...bundle.matchAll(/^## Visual #\d+: `([^`]+)`/gm)].map(
-    ([, path]) => "![[" + path + "]]",
-  );
   const gaps = bundle
     .split("\n")
     .filter((line) =>
@@ -38,18 +44,23 @@ function draft(bundle) {
         line,
       ),
     );
-  return [
+  const prose = [
     "---",
     "title: Fixture",
     "---",
     "# Lesson",
     "> [!summary]",
     "## Findings",
-    ...claims,
-    ...embeds,
+    ...claims.keys(),
     "## Open gaps",
     ...gaps,
   ].join("\n");
+  const answer = section(prompt, prose);
+  if (claims.size) {
+    answer.claims = [...claims];
+    answer.claims[0][1].push(...context);
+  }
+  return answer;
 }
 
 function respond() {
@@ -115,8 +126,8 @@ function respond() {
     return { keep: text !== "Talking head", answer: "«" + text + "»" };
   }
   if (prompt.includes("Check the entire note")) return "VERDICT: PASS";
-  if (prompt.includes("# COLLECTED SOURCE FILES"))
-    return draft(prompt.split("# COLLECTED SOURCE FILES")[1]);
+  if (prompt.includes("Draft ONE"))
+    return draft(prompt.slice(prompt.indexOf("Begin with ---")));
   throw Error("Unrecognised request");
 }
 

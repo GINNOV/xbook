@@ -120,6 +120,29 @@ pub fn vision(
     )
 }
 
+fn prefix(state: &RunState, role: Role) -> Result<String> {
+    let mut input = SOURCE_RULES.to_owned();
+    if role == Role::Writing {
+        ensure!(state.lesson_goal.len() <= 1024, "Lesson goal too long");
+        let preferences = serde_json::to_string(&state.settings.learning)?;
+        let goal = serde_json::to_string(&state.lesson_goal)?;
+        input.push_str(&format!(
+            "Teaching style only, subject to grounding rules. Goal overrides preferences for this lesson. Preferences: {preferences} Goal: {goal}\n"
+        ));
+    }
+    Ok(input)
+}
+
+pub const DEFAULT_OUTPUT_TOKENS: u64 = 4096;
+
+pub fn writing_limit(state: &RunState) -> Result<usize> {
+    let (_, route) = state.settings.route(Role::Writing, state.backend)?;
+    let tokens = route.context_tokens.unwrap_or(65536).min(65536);
+    let bytes = state.budget.analysis_bytes.min(tokens as usize * 4);
+    Ok(bytes
+        .saturating_sub(prefix(state, Role::Writing)?.len() + DEFAULT_OUTPUT_TOKENS as usize * 4))
+}
+
 fn dispatch(
     state: &mut RunState,
     role: Role,
@@ -138,19 +161,15 @@ fn dispatch(
         !(includes_comments && role != Role::Comments && state.settings.split_analysis()),
         "Comment overrides require separate evidence"
     );
-    let mut input = SOURCE_RULES.to_owned();
-    if role == Role::Writing {
-        ensure!(state.lesson_goal.len() <= 1024, "Lesson goal too long");
-        let preferences = serde_json::to_string(&state.settings.learning)?;
-        let goal = serde_json::to_string(&state.lesson_goal)?;
-        input.push_str(&format!(
-            "Teaching style only, subject to grounding rules. Goal overrides preferences for this lesson. Preferences: {preferences} Goal: {goal}\n"
-        ));
-    }
+    let mut input = prefix(state, role)?;
     input.push_str(prompt);
     let request = Request {
         estimated_input: input.len().div_ceil(4) as u64 + if image.is_some() { 1024 } else { 0 },
-        max_output: if role == Role::Review { 2048 } else { 4096 },
+        max_output: if role == Role::Review {
+            2048
+        } else {
+            DEFAULT_OUTPUT_TOKENS
+        },
         images: u32::from(image.is_some()),
     };
     ensure!(
