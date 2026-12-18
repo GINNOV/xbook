@@ -65,12 +65,29 @@ impl InputId {
     }
 }
 
-pub fn review_passed(verdict: &str) -> bool {
-    verdict.lines().next().map(str::trim) == Some("VERDICT: PASS")
+pub fn review(
+    state: &mut RunState,
+    prompt: &str,
+    final_check: Option<&dyn Fn(&str) -> bool>,
+) -> Result<String> {
+    ensure!(
+        prefix(state, Role::Review)?.len() + prompt.len() + 8192
+            <= state.budget.analysis_bytes.min(40960),
+        "Section exceeds review window"
+    );
+    dispatch(
+        state,
+        Role::Review,
+        prompt,
+        vec![InputId::text(prompt)],
+        false,
+        None,
+        final_check,
+    )
 }
 
 pub fn text(state: &mut RunState, role: Role, prompt: &str, ids: Vec<InputId>) -> Result<String> {
-    dispatch(state, role, prompt, ids, false, None)
+    dispatch(state, role, prompt, ids, false, None, None)
 }
 
 pub fn analyse(
@@ -92,7 +109,7 @@ pub fn analyse(
         .iter()
         .map(|s| InputId::Evidence(s.evidence.fields().evidence_id.clone()))
         .collect();
-    dispatch(state, role, prompt, ids, comments > 0, None)
+    dispatch(state, role, prompt, ids, comments > 0, None, None)
 }
 
 pub fn vision(
@@ -117,6 +134,7 @@ pub fn vision(
         vec![InputId::Content(hash.clone())],
         false,
         Some((path, bytes)),
+        None,
     )
 }
 
@@ -150,6 +168,7 @@ fn dispatch(
     input_ids: Vec<InputId>,
     includes_comments: bool,
     image: Option<(&Path, Vec<u8>)>,
+    final_check: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<String> {
     state.jobs.gate()?;
     ensure!(
@@ -199,7 +218,7 @@ fn dispatch(
             _ => Cache::Miss,
         },
     };
-    state.jobs.model(event, request, |jobs| {
+    state.jobs.model(event, request, final_check, |jobs| {
         provider::invoke(jobs, backend, route.model.as_deref(), input, image)
     })
 }

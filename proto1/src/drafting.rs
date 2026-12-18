@@ -23,6 +23,7 @@ pub struct LessonDraft {
 pub struct SectionDraft {
     pub section: SectionRecord,
     pub prose: String,
+    pub selection_ids: Vec<usize>,
     pub required_claims: Vec<ClaimId>,
     pub claims: Vec<ClaimRecord>,
     pub introduced_terms: BTreeMap<String, String>,
@@ -58,7 +59,7 @@ struct Answer {
 const MERGE: &str = r#"Plan beginner lesson sections in prerequisite order from these compact selections. Put definitions before first use, group related originals and visuals, separate practice steps, keep late findings and dated alternatives. Use every index exactly once. Preserve prior example and setup/version assumptions. Never invent them. Return only JSON {"example":"","setup":"","sections":[{"objective":"English purpose","refs":[0]}]}. Keep example and setup short.
 "#;
 
-const WRITE: &str = r#"Draft ONE English Obsidian note section. Teach only from indexed originals. Prior state is continuity, never evidence. Adapt depth to the learner and goal. Define new terms before use. Each practical step needs why, action, visible success and recovery only if evidenced. Keep a short announcement brief without imposed steps or filler. Preserve original language evidence, code, commands, UI labels, URLs and dated alternatives exactly. Attribute replies as unverified, never infer speech or times. Disclose gaps. Cite inline. Embed relevant ![[assets/...]] with exact numbered callouts. Keep setup/version and example unchanged.
+const WRITE: &str = r#"Draft ONE English Obsidian note section. Teach only from indexed originals. Prior state is continuity, never evidence. Adapt depth to the learner and goal. Define new terms before use. Each practical step needs why, action, visible success and recovery only if evidenced. Keep a short announcement brief without imposed steps or filler. Preserve original language evidence, code, commands, UI labels, URLs and dated alternatives exactly. Attribute replies as unverified, never infer speech or times. Use a single ## heading, no frontmatter or summary. Register every body line as an exact claim in order. Do not write citation markers or gap notices. Embed relevant ![[assets/...]] with exact numbered callouts. Keep setup/version and example unchanged.
 Return only JSON {"objective":"purpose","example":"","setup":"","prose":"Markdown including ## heading","claims":[["exact span in prose",[0]]],"terms":{"new term":"definition"},"end":"expected state","ready":true}. Cite each selection by index, including any unresolved questions as such. Include only newly introduced terms with exact English definitions from prose. Copy Command and Term selections verbatim. ready means prerequisites met.
 "#;
 
@@ -156,6 +157,25 @@ fn merge(
     Ok(topics)
 }
 
+impl SectionDraft {
+    pub fn body(&self) -> String {
+        let mut text = self.prose.clone();
+        for gap in &self.section.gaps {
+            text.push_str(&format!("\n\nGap: {gap}"));
+        }
+        text
+    }
+
+    pub fn heading(&self) -> &str {
+        self.prose
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches('#')
+            .trim()
+    }
+}
+
 impl LessonDraft {
     fn anchor(&mut self, example: String, setup: String) -> Result<()> {
         for (prior, next) in [(&mut self.example, example), (&mut self.setup, setup)] {
@@ -174,16 +194,10 @@ impl LessonDraft {
         records: &[Selection],
         gaps: &[String],
         revision: &str,
-        link_id: &str,
         guidance: &str,
     ) -> Result<String> {
         let mut prompt = WRITE.to_owned();
         if self.sections.is_empty() {
-            writeln!(
-                prompt,
-                "Begin with --- YAML frontmatter (title, link_id {link_id}, captured_at {}), H1 and > [!summary] before ##.",
-                chrono::Utc::now().format("%Y-%m-%d")
-            )?;
             prompt.push_str(guidance);
             let start = prompt.len();
             for gap in gaps {
@@ -238,30 +252,60 @@ impl LessonDraft {
         &mut self,
         topic: Topic,
         records: &[Selection],
-        answer: Answer,
+        mut answer: Answer,
         gaps: Vec<String>,
+        section_id: SectionId,
     ) -> Result<()> {
         ensure!(
             answer.ready && !answer.end.trim().is_empty() && answer.end.len() <= 768,
             "Unmet prerequisite or invalid end state"
         );
         ensure!(
-            !answer.objective.trim().is_empty() && answer.prose.contains("## "),
+            !answer.objective.trim().is_empty() && answer.objective.len() <= 512,
             "Missing section objective or heading"
         );
+        // Only the section body enters review. A writer-supplied overview is never authoritative.
+        answer.prose = answer
+            .prose
+            .lines()
+            .skip_while(|line| !line.starts_with("## "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let heading = answer
+            .prose
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("## "))
+            .unwrap_or_default()
+            .trim();
+        ensure!(
+            !heading.is_empty() && !heading.contains(['[', ']', '|', '#']),
+            "Invalid section heading"
+        );
+        let lines = answer
+            .prose
+            .lines()
+            .skip(1)
+            .filter(|l| !l.trim().is_empty() && !l.starts_with("## "));
+        let registered = answer
+            .claims
+            .iter()
+            .flat_map(|(statement, _)| statement.lines());
+        ensure!(lines.eq(registered), "Unregistered or missing claim text");
         self.anchor(answer.example, answer.setup)?;
         for (term, definition) in &answer.terms {
             ensure!(
                 !term.trim().is_empty()
                     && !definition.trim().is_empty()
-                    && answer.prose.contains(term)
-                    && answer.prose.contains(definition)
+                    && answer
+                        .claims
+                        .iter()
+                        .any(|(line, _)| line.contains(term) && line.contains(definition))
                     && !self.glossary.contains_key(term),
                 "Missing or repeated term"
             );
             self.glossary.insert(term.clone(), definition.clone());
         }
-        let section_id = SectionId::new()?;
         let prerequisites: Vec<_> = self
             .sections
             .last()
@@ -269,12 +313,9 @@ impl LessonDraft {
             .into_iter()
             .collect();
         let mut claims = vec![];
-        let mut covered = vec![];
         for (statement, refs) in answer.claims {
             ensure!(
-                !statement.trim().is_empty()
-                    && answer.prose.contains(&statement)
-                    && !refs.is_empty(),
+                !statement.trim().is_empty() && !refs.is_empty(),
                 "Missing claim text or citation"
             );
             let mut citations = vec![];
@@ -283,7 +324,6 @@ impl LessonDraft {
                     topic.refs.contains(&id),
                     "Claim cites evidence outside this section"
                 );
-                covered.push(id);
                 citations.push(records[id].citation.clone());
             }
             claims.push(ClaimRecord {
@@ -300,10 +340,16 @@ impl LessonDraft {
         let mut visual_needs = vec![];
         for &i in &topic.refs {
             let r = &records[i];
-            ensure!(covered.contains(&i), "Uncited required selection {i}");
+            ensure!(
+                claims.iter().any(|c| c.citations.contains(&r.citation)),
+                "Uncited required selection {i}"
+            );
             if matches!(r.category, Category::Command | Category::Term) {
                 ensure!(
-                    answer.prose.contains(&r.original),
+                    claims
+                        .iter()
+                        .any(|c| c.citations.contains(&r.citation)
+                            && c.statement.contains(&r.original)),
                     "Changed literal in selection {i}"
                 );
             }
@@ -313,7 +359,12 @@ impl LessonDraft {
                     "Term missing from lesson glossary"
                 );
             }
-            if r.image.is_some() {
+            if let Some(path) = &r.embed {
+                ensure!(
+                    claims.iter().any(|c| c.citations.contains(&r.citation)
+                        && c.statement.contains(&format!("![[{path}]]"))),
+                    "Missing topic visual {path}"
+                );
                 visual_needs.push(r.citation.attribution.clone());
             }
             if !evidence.contains(&r.citation.evidence_id) {
@@ -332,6 +383,7 @@ impl LessonDraft {
                 gaps,
             },
             prose: answer.prose,
+            selection_ids: topic.refs,
             required_claims: claims.iter().map(|c| c.claim_id).collect(),
             claims,
             introduced_terms: answer.terms,
@@ -341,17 +393,76 @@ impl LessonDraft {
         Ok(())
     }
 
-    pub fn markdown(&self) -> String {
-        self.sections
-            .iter()
-            .map(|s| s.prose.trim())
-            .collect::<Vec<_>>()
-            .join("\n\n")
+    pub fn repair(
+        &mut self,
+        state: &mut RunState,
+        records: &[Selection],
+        index: usize,
+        correction: &str,
+    ) -> Result<()> {
+        let mut tail = self.sections.split_off(index);
+        let old = tail.remove(0);
+        for section in std::iter::once(&old).chain(&tail) {
+            for term in section.introduced_terms.keys() {
+                self.glossary.remove(term);
+            }
+        }
+        let topic = Topic {
+            objective: old.section.objective,
+            refs: old.selection_ids,
+        };
+        let prompt = self.prompt(&topic, records, &old.section.gaps, correction, "")?;
+        let answer = revise(state, records, &topic, &prompt)?;
+        self.revision_id = RevisionId::new()?;
+        self.accept(
+            topic,
+            records,
+            answer,
+            old.section.gaps,
+            old.section.section_id,
+        )?;
+        for section in &tail {
+            for (term, definition) in &section.introduced_terms {
+                ensure!(
+                    self.glossary
+                        .insert(term.clone(), definition.clone())
+                        .is_none(),
+                    "Repeated definition after repair"
+                );
+            }
+        }
+        self.sections.extend(tail);
+        for claim in self.sections.iter_mut().flat_map(|s| &mut s.claims) {
+            claim.revision_id = self.revision_id;
+        }
+        Ok(())
     }
 }
 
-pub fn draft(state: &mut RunState, outline: &Outline, revision: &str) -> Result<LessonDraft> {
-    let records = outline.selections(state)?;
+fn revise(
+    state: &mut RunState,
+    records: &[Selection],
+    topic: &Topic,
+    prompt: &str,
+) -> Result<Answer> {
+    ensure!(
+        prompt.len() <= ai::writing_limit(state)?,
+        "Repair exceeds writing window"
+    );
+    state
+        .jobs
+        .charge(crate::budget::Research::ExtraEdit)
+        .map_err(|e| anyhow::anyhow!("Revision budget exhausted: {e}"))?;
+    let raw = ai::text(state, Role::Writing, prompt, inputs(records, &topic.refs))?;
+    ensure!(raw.len() <= OUTPUT, "Oversized repair");
+    ai::parse_json_from_llm(&raw)
+}
+
+pub fn draft(
+    state: &mut RunState,
+    outline: &Outline,
+    records: &[Selection],
+) -> Result<LessonDraft> {
     let limit = ai::writing_limit(state)?;
     let mut gaps = outline.writing_gaps(state)?;
     let guidance = outline
@@ -365,30 +476,52 @@ pub fn draft(state: &mut RunState, outline: &Outline, revision: &str) -> Result<
         example: String::new(),
         setup: String::new(),
         glossary: BTreeMap::new(),
-        images: records.iter().filter_map(|r| r.image.clone()).collect(),
+        images: records
+            .iter()
+            .filter(|r| r.embed.is_some())
+            .map(|r| r.record.clone())
+            .collect(),
         sections: vec![],
     };
-    let mut topics = merge(state, &records, limit, &mut lesson)?;
+    let mut topics = merge(state, records, limit, &mut lesson)?;
     // Split on owned selection boundaries so neither a literal nor its
     // locator can be cut. Rebuild context after each accepted half.
     while let Some(mut topic) = topics.pop_front() {
-        let prompt = lesson.prompt(&topic, &records, &gaps, revision, &state.link_id, &guidance)?;
+        let prompt = lesson.prompt(&topic, records, &gaps, "", &guidance)?;
         let response = if topic.refs.len() <= MAX_REFS && prompt.len() <= limit {
             Some(ai::text(
                 state,
                 Role::Writing,
                 &prompt,
-                inputs(&records, &topic.refs),
+                inputs(records, &topic.refs),
             )?)
         } else {
             None
         };
         if let Some(raw) = response.filter(|s| s.len() <= OUTPUT) {
+            let mut answer: Answer = ai::parse_json_from_llm(&raw)?;
+            // A dropped selection has a known remedy even before semantic review.
+            // Never extrapolate from a fabricated citation.
+            loop {
+                let cited: Vec<_> = answer.claims.iter().flat_map(|(_, ids)| ids).collect();
+                ensure!(
+                    cited.iter().all(|i| topic.refs.contains(i)),
+                    "Claim cites evidence outside this section"
+                );
+                let Some(id) = topic.refs.iter().find(|i| !cited.contains(i)) else {
+                    break;
+                };
+                let reason = format!("Uncited required selection {id}. Restore and cite it.");
+                let prompt = lesson.prompt(&topic, records, &gaps, &reason, &guidance)?;
+                answer = revise(state, records, &topic, &prompt)
+                    .map_err(|e| anyhow::anyhow!("{reason} {e}"))?;
+            }
             lesson.accept(
                 topic,
-                &records,
-                ai::parse_json_from_llm(&raw)?,
+                records,
+                answer,
                 std::mem::take(&mut gaps),
+                SectionId::new()?,
             )?;
         } else {
             ensure!(
@@ -403,9 +536,5 @@ pub fn draft(state: &mut RunState, outline: &Outline, revision: &str) -> Result<
             topics.push_front(topic);
         }
     }
-    crate::checkpoint::publish(
-        &state.artifact_path("draft").with_extension("json"),
-        &serde_json::to_vec_pretty(&lesson)?,
-    )?;
     Ok(lesson)
 }

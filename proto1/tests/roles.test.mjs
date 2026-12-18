@@ -85,7 +85,7 @@ exec "${process.execPath}" "${import.meta.dirname}/browser-fixture.mjs"\n`,
     const data = read("runs/" + dir + "/.jobs.json");
     assert.doesNotMatch(
       data,
-      /PRIVATE PROVIDER LOG|UNRELATED DATA|beginner walkthrough|Check the entire note/,
+      /PRIVATE PROVIDER LOG|UNRELATED DATA|beginner walkthrough|Review one section/,
     );
     return JSON.parse(JSON.parse(data)[1]);
   }

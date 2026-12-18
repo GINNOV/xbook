@@ -1,4 +1,4 @@
-import { section } from "./draft-model.mjs";
+import { section, review } from "./draft-model.mjs";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
@@ -26,8 +26,8 @@ if (ocr) {
   console.log(JSON.stringify(response));
 } else if (prompt.includes("selecting key video frames")) {
   console.log(process.env.FRAME_PLAN);
-} else if (prompt.includes("Check the entire note")) {
-  console.log("VERDICT: PASS");
+} else if (prompt.includes("Review one section")) {
+  console.log(JSON.stringify(review(prompt)));
 } else if (prompt.includes("Draft ONE")) {
   writeFileSync("writer", prompt);
   const items = [

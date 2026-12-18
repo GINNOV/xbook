@@ -1,4 +1,4 @@
-import { section } from "./draft-model.mjs";
+import { section, review } from "./draft-model.mjs";
 import { analyse } from "./evidence-model.mjs";
 // Disposable launcher probe. Stand in for Ego and Codex at their process boundaries.
 import {
@@ -26,8 +26,8 @@ if (process.argv[2] === "codex") {
     );
   } else if (script.includes("Inspect this real video frame")) {
     console.log('{"keep":true,"answer":"Git demo"}');
-  } else if (script.includes("Check the entire note")) {
-    console.log("VERDICT: PASS");
+  } else if (script.includes("Review one section")) {
+    console.log(JSON.stringify(review(script)));
   } else {
     console.log(
       JSON.stringify(

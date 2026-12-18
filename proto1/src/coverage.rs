@@ -126,6 +126,8 @@ pub fn build<'a>(
 ) -> Result<Report<'a>> {
     let progress = state.jobs.progress();
     let note = published.unwrap_or_default();
+    // A summary quote must not steal the location of the actual step.
+    let body = note.find("\n## ").map_or(note, |i| &note[i + 1..]);
     let sampled = state.artifact_path("visuals").is_file();
     let mut topics = vec![];
     for section in &outline.sections {
@@ -152,7 +154,7 @@ pub fn build<'a>(
             })
             .map(|finding| Step {
                 finding,
-                verbatim_in_section: note.find(&finding.text).map(|pos| section_at(note, pos)),
+                verbatim_in_section: body.find(&finding.text).map(|pos| section_at(body, pos)),
             })
             .collect();
         let questions: Vec<_> = progress
@@ -233,6 +235,30 @@ fn quoted(text: &str) -> String {
 }
 
 impl<'a> Report<'a> {
+    pub fn record_lesson(&mut self, lesson: &crate::drafting::LessonDraft) {
+        for topic in &mut self.topics {
+            let headings: Vec<_> = lesson
+                .sections
+                .iter()
+                .filter(|s| {
+                    topic
+                        .ranges
+                        .iter()
+                        .any(|r| s.section.evidence.contains(r.evidence_id))
+                })
+                .map(|s| s.heading())
+                .collect();
+            if !headings.is_empty() {
+                topic.output_section = Some(headings.join(" · "));
+                if topic.ranges.iter().all(|r| r.analysed)
+                    && topic.questions.iter().all(|q| q.open_gap.is_none())
+                {
+                    topic.review = Verdict::Supported;
+                }
+            }
+        }
+    }
+
     // Writers can supply an explicit destination for paraphrases too.
     // Neither writing nor a verdict can change the observed evidence or gaps.
     pub fn record_output(&mut self, section_id: SectionId, heading: Option<String>) -> Result<()> {

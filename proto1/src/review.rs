@@ -2,6 +2,7 @@
 //! publication are separate callers. Neither pass confers human approval.
 mod education;
 mod grounding;
+pub mod lesson;
 #[cfg(test)]
 mod tests;
 
@@ -202,13 +203,7 @@ pub fn review(
         educational,
         claims,
     };
-    let report = format!(
-        "# Quality review · {source}\n\nRevision {} · {:?}\n\nAutomated assessment only. Human QA is separate.\n{}{}",
-        String::from(result.revision_id),
-        result.decision,
-        result.factual.report("Factual grounding"),
-        result.educational.report("Teachability")
-    );
+    let report = result.markdown(&source);
     fs::write(
         directory.join(format!("{source}_quality_review.md")),
         report,
@@ -218,4 +213,16 @@ pub fn review(
         serde_json::to_vec_pretty(&result)?,
     )?;
     Ok(result)
+}
+
+impl Review {
+    pub fn markdown(&self, source: &str) -> String {
+        format!(
+            "# Quality review · {source}\n\nRevision {} · {:?}\n\nAutomated assessment only. Human QA is separate.\n{}{}",
+            String::from(self.revision_id),
+            self.decision,
+            self.factual.report("Factual grounding"),
+            self.educational.report("Teachability")
+        )
+    }
 }

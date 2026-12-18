@@ -1,4 +1,4 @@
-import { section } from "./draft-model.mjs";
+import { section, review } from "./draft-model.mjs";
 // Synthetic process boundary. The harness supplies a private audit destination.
 import {
   appendFileSync,
@@ -29,7 +29,11 @@ const usage = {
 };
 if (tool === "claude") {
   console.log(
-    JSON.stringify({ result: "VERDICT: PASS", is_error: false, usage }),
+    JSON.stringify({
+      result: JSON.stringify(review(prompt)),
+      is_error: false,
+      usage,
+    }),
   );
 } else {
   let answer;
@@ -46,12 +50,12 @@ if (tool === "claude") {
       skip: [],
       reasoning_summary: "No further pages",
     });
-  } else if (prompt.includes("Check the entire note")) {
-    answer = "VERDICT: PASS";
+  } else if (prompt.includes("Review one section")) {
+    answer = JSON.stringify(review(prompt));
   } else {
     answer = "---\ntitle: Fixture\n---\n# Lesson\n> [!summary]\n## Steps\n";
     if (prompt.includes("assets/input_image.png"))
-      answer += "![[assets/input_image.png]]";
+      answer += "![[assets/input_image.png]]\n";
     answer += prompt.includes("beginner walkthrough")
       ? "Beginner lesson"
       : "Standard lesson";

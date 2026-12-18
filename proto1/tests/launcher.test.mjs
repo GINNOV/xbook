@@ -211,10 +211,10 @@ test("45 s wait, delayed child confirmation, checkpoint and repeat identity", as
   const resumed = await f.start(["resume", id]).end();
   assert.match(
     resumed,
-    /planned 2 · attempted 4 · captured 2 · inspected 1 · retained 1 · embedded 0 · filtered 1/,
+    /planned 2 · attempted 4 · captured 2 · inspected 1 · retained 1 · embedded 1 · filtered 1/,
   );
   assert.equal(f.read("trace"), "youtube 30\nwaiting\nwaiting\nfinish\n");
   console.log(
-    "Confirmed restart · evidence preserved · 2 captures, 1 distinct frame, 0 embeds",
+    "Confirmed restart · evidence preserved · 2 captures, 1 distinct frame, 1 embed",
   );
 });

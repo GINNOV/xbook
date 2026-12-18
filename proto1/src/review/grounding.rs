@@ -154,21 +154,15 @@ pub(super) fn verify(
             .filter(|o| o.record.fields().evidence_id == citation.evidence_id);
         let original = matches.next().context("Missing original")?;
         ensure!(matches.next().is_none(), "Ambiguous original");
-        let fields = original.record.fields();
-        let capture = &fields.capture;
-        ensure!(
-            capture.run_id == draft.revision.run_id
-                && &capture.source_id == draft.source
-                && section.record.evidence.contains(&citation.evidence_id)
-                && capture.outcome == Outcome::Complete,
-            "Wrong or incomplete capture"
-        );
-        ensure!(fields.hash == citation.hash, "Citation hash mismatch");
-        ensure!(
-            !citation.attribution.trim().is_empty() && citation.attribution == original.attribution,
-            "Attribution mismatch"
-        );
-        match capture.kind {
+        validate_capture(
+            draft.revision.run_id,
+            draft.source,
+            section.record,
+            original.record,
+            original.attribution,
+            citation,
+        )?;
+        match original.record.fields().capture.kind {
             EvidenceKind::Frame | EvidenceKind::Image => visual(
                 draft.revision,
                 original,
@@ -186,5 +180,31 @@ pub(super) fn verify(
             }
         }
     }
+    Ok(())
+}
+
+pub(super) fn validate_capture(
+    run_id: RunId,
+    source: &SourceId,
+    section: &SectionRecord,
+    record: &EvidenceRecord,
+    attribution: &str,
+    citation: &Citation,
+) -> Result<()> {
+    let fields = record.fields();
+    let capture = &fields.capture;
+    ensure!(
+        fields.evidence_id == citation.evidence_id
+            && capture.run_id == run_id
+            && &capture.source_id == source
+            && section.evidence.contains(&citation.evidence_id)
+            && capture.outcome == Outcome::Complete,
+        "Wrong or incomplete capture"
+    );
+    ensure!(fields.hash == citation.hash, "Citation hash mismatch");
+    ensure!(
+        !citation.attribution.trim().is_empty() && citation.attribution == attribution,
+        "Attribution mismatch"
+    );
     Ok(())
 }

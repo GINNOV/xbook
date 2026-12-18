@@ -1,4 +1,4 @@
-import { section } from "./draft-model.mjs";
+import { section, review } from "./draft-model.mjs";
 import { analyse } from "./evidence-model.mjs";
 // No browser or provider is connected. Exercise the embedded cooperative wait
 // and ownership checks, injecting protocol faults only at the child boundary.
@@ -36,8 +36,8 @@ if (tool === "tesseract") {
           mode === "ready" ? [] : [{ timestamp_sec: 20, reason: "fixture" }],
       }),
     );
-  } else if (input.includes("Check the entire note")) {
-    console.log("VERDICT: PASS");
+  } else if (input.includes("Review one section")) {
+    console.log(JSON.stringify(review(input)));
   } else if (input.includes("inspecting a real bookmarked image")) {
     console.log('{"visual_description":"Fixture","cleaned_text":"Synthetic"}');
   } else {

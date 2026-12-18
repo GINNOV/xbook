@@ -139,7 +139,7 @@ const SOURCES: [(&str, EvidenceKind); 7] = [
     ("linked_resources", EvidenceKind::Page),
 ];
 
-fn source_id(state: &RunState) -> Result<SourceId> {
+pub(crate) fn source_id(state: &RunState) -> Result<SourceId> {
     Ok(match state.kind {
         LinkKind::YouTube => {
             SourceId::YouTube(extract_youtube_id(&state.input).context("Missing video ID")?)

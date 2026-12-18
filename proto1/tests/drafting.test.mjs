@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdtempSync,
   writeFileSync,
@@ -23,7 +23,7 @@ const git = [
 
 function run(t, lines, goal = "", fault = "") {
   const cwd = mkdtempSync(join(tmpdir(), "xbook-draft-"));
-  if (fault || !process.env.KEEP_DRAFTS)
+  if (!process.env.KEEP_DRAFTS)
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const file = (name) => join(cwd, name);
   writeFileSync(file("Cargo.toml"), "");
@@ -74,9 +74,32 @@ function run(t, lines, goal = "", fault = "") {
     },
   );
   const base = file("runs/yt_12345678901/yt_12345678901_");
-  if (fault) {
+  if (process.env.KEEP_DRAFTS)
+    t.diagnostic(
+      (fault || (lines.includes("") ? "interval" : "baseline")) + " · " + base,
+    );
+  if (fault && !["repair", "restore"].includes(fault)) {
     assert.notEqual(result.status, 0);
     assert.ok(!existsSync(base + "note.md"));
+    assert.ok(existsSync(base + "outline.json"));
+    assert.ok(existsSync(base + "transcript.md"));
+    assert.equal(
+      JSON.parse(readFileSync(base + "coverage.json")).note_model_review,
+      "no published note",
+    );
+    const ledger = JSON.parse(
+      JSON.parse(readFileSync(file("runs/yt_12345678901/.jobs.json")))[1],
+    ).ledger;
+    assert.equal(
+      ledger.research.extra_edits,
+      {
+        exhaust: 2,
+        "missing-step": 2,
+        uncited: 2,
+        downstream: 1,
+        "failed-edit": 1,
+      }[fault] ?? 0,
+    );
     return result.stderr;
   }
   assert.equal(result.status, 0, result.stderr);
@@ -89,7 +112,30 @@ function run(t, lines, goal = "", fault = "") {
     .split("\n")
     .map(JSON.parse);
   const writers = requests.filter((p) => p.includes("Draft ONE"));
-  assert.equal(writers.length, draft.sections.length);
+  const report = JSON.parse(read("claims.json"));
+  assert.equal(report.revision_id, draft.revision_id);
+  assert.deepEqual(
+    report.claims,
+    draft.sections
+      .flatMap((s) => s.claims)
+      .map((c) => ({ ...c, verdict: "supported" })),
+  );
+  const reviews = readFileSync(file("reviews"), "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  for (const prompt of reviews) {
+    assert.ok(Buffer.byteLength(prompt) + 8192 <= 24576);
+    assert.doesNotMatch(
+      prompt,
+      /archive filler|Unverified invented summary|Check the entire note/,
+    );
+    if (draft.sections.length > 2)
+      assert.ok(
+        !draft.sections.every((s) => prompt.includes(s.claims[0].statement)),
+      );
+  }
+  assert.equal(writers.length, draft.sections.length + Number(Boolean(fault)));
   for (const prompt of requests) {
     assert.ok(Buffer.byteLength(prompt) + 16384 <= 24576);
     assert.ok(prompt.includes("Goal: " + JSON.stringify(goal)));
@@ -124,7 +170,14 @@ function run(t, lines, goal = "", fault = "") {
     "lesson-1 · request bytes " + requests.map((p) => Buffer.byteLength(p)),
   );
   if (process.env.KEEP_DRAFTS) t.diagnostic(base + "draft.json");
-  return { draft, writers, note: read("note.md") };
+  assert.doesNotMatch(read("note.md"), /Unverified invented summary/);
+  return {
+    draft,
+    writers,
+    note: read("note.md"),
+    reviews: reviews.map((p) => JSON.parse(p.split("Data: ").at(-1))),
+    report,
+  };
 }
 
 test("Git prerequisites, named file, evidenced recovery and goal-specific sharing", (t) => {
@@ -184,6 +237,7 @@ for (const [fault, reason] of Object.entries({
   drift: /example or setup changed/,
   omit: /dropped or repeated/,
   literal: /Changed literal/,
+  unregistered: /Unregistered or missing claim text/,
 }))
   test("withhold " + fault, (t) => {
     const input = fault === "literal" ? ["command«git add hello.txt»"] : git;
@@ -194,11 +248,26 @@ test("late transcript and page claims point back to original bytes alongside the
   const fixture = fixtures("last-caption", "last-page").find(
     (f) => f.id === "long-sources",
   );
+  fixture.keep = Boolean(process.env.KEEP_DRAFTS);
   fixture.inspect = ({ directory, outline, readArtifact, bundle }) => {
+    if (fixture.keep) console.log("late originals · " + directory);
     const draft = JSON.parse(
       readFileSync(join(directory, "yt_12345678901_draft.json"), "utf8"),
     );
-    const claims = draft.sections.flatMap((s) => s.claims);
+    const reviewed = JSON.parse(
+      readFileSync(join(directory, "yt_12345678901_claims.json")),
+    );
+    const claims = reviewed.claims;
+    assert.deepEqual(
+      claims,
+      draft.sections
+        .flatMap((s) => s.claims)
+        .map((c) => ({ ...c, verdict: "supported" })),
+    );
+    for (const fact of Object.values(fixture.late))
+      assert.ok(
+        readArtifact("note").split("## Research evidence")[0].includes(fact),
+      );
     assert.doesNotMatch(bundle, /A supporting example/);
     for (const [key, fact] of Object.entries(fixture.late)) {
       const source = key === "linked" ? "linked_resources" : "transcript";
@@ -227,4 +296,95 @@ test("late transcript and page claims point back to original bytes alongside the
     );
   };
   assert.deepEqual((await replayEvidence(fixture)).regressions, []);
+});
+
+test("synthesis-1 · revise only the deficient section, review its dependents and assemble deterministically", (t) => {
+  const { writers, reviews, note, report } = run(t, git, "", "repair");
+  assert.deepEqual(
+    reviews.map((r) => r.objective),
+    [
+      "Prepare",
+      "Use the staging area",
+      "Share",
+      "Prepare",
+      "Use the staging area",
+      "Share",
+    ],
+  );
+  assert.match(reviews[1].previous[0], /pending snapshot/);
+  assert.match(reviews[4].previous[0], /changes selected/);
+  assert.equal(
+    writers.filter((w) => w.includes("Correction requested")).length,
+    1,
+  );
+  assert.doesNotMatch(writers.at(-1), /git add|git push/);
+  assert.equal(report.section_hashes.length, 3);
+  assert.match(note, /\[!summary\]\n> The staging area holds/);
+  assert.doesNotMatch(note, /pending snapshot/);
+  assert.match(note, /\[\[#Use the staging area\]\]/);
+  assert.match(note, /## Glossary[\s\S]*changes selected/);
+  assert.equal(note, run(t, git).note);
+  t.diagnostic(note);
+});
+
+test("synthesis-1 · keep a minor interval beside the relevant step", (t) => {
+  const { note, report } = run(t, [git[0], git[1], "", git[2]]);
+  assert.equal(report.decision, "reviewed_with_disclosures");
+  assert.match(
+    note,
+    /## Use the staging area[\s\S]*Gap: Missing caption at 00:00:03[\s\S]*## Share/,
+  );
+});
+
+for (const [mode, reason] of Object.entries({
+  downstream: /Changed prerequisite/,
+  "failed-edit": /No supported repair/,
+  essential: /Missing verified sharing/,
+  incomplete: /Incomplete educational assessment/,
+  "missing-verdict": /Missing claim verdict/,
+  unsupported: /No supported repair/,
+  "missing-step": /Uncited required/,
+  exhaust: /Revision budget exhausted/,
+}))
+  test("synthesis-1 · withhold " + mode, (t) =>
+    assert.match(run(t, git, "", mode), reason),
+  );
+
+test("synthesis-1 · follow the named-file Git lesson offline", (t) => {
+  const { note } = run(t, git);
+  const cwd = mkdtempSync(join(tmpdir(), "xbook-git-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const local = (...args) =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1" },
+    }).trim();
+  local("init", "-q");
+  writeFileSync(join(cwd, "hello.txt"), "Hello\n");
+  writeFileSync(join(cwd, "leave.txt"), "Untouched\n");
+  assert.match(
+    note,
+    /git add hello\.txt[\s\S]*git status[\s\S]*git commit -m demo[\s\S]*GitHub is unchanged[\s\S]*git push/,
+  );
+  local("add", "hello.txt");
+  assert.equal(local("status", "--short"), "A  hello.txt\n?? leave.txt");
+  local(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-qm",
+    "demo",
+  );
+  assert.equal(local("ls-tree", "--name-only", "HEAD"), "hello.txt");
+  assert.equal(local("remote"), "");
+});
+
+test("synthesis-1 · restore an omitted final step from the original", (t) => {
+  const { writers, note } = run(t, git, "", "restore");
+  assert.match(writers.at(-1), /Uncited required selection 4/);
+  assert.doesNotMatch(writers.at(-1), /git add/);
+  assert.match(note, /## Share[\s\S]*git push/);
 });

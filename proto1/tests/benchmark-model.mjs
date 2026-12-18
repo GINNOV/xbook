@@ -1,4 +1,4 @@
-import { section } from "./draft-model.mjs";
+import { section, review } from "./draft-model.mjs";
 import { analyse } from "./evidence-model.mjs";
 // Stand-ins for Codex and Tesseract. Resolve attachments by actual bytes.
 // The only prose copied by the writer is delimited material in the prompt.
@@ -37,28 +37,14 @@ function draft(bundle) {
       claims.get(line).push(+index[1]);
     }
   }
-  const gaps = bundle
-    .split("\n")
-    .filter((line) =>
-      /Transcript unavailable|extraction failed|Truncated at|\[truncated\]/.test(
-        line,
-      ),
-    );
-  const prose = [
-    "---",
-    "title: Fixture",
-    "---",
-    "# Lesson",
-    "> [!summary]",
-    "## Findings",
-    ...claims.keys(),
-    "## Open gaps",
-    ...gaps,
-  ].join("\n");
+  const prose = ["## Findings", ...claims.keys(), "## Open gaps"].join("\n");
   const answer = section(prompt, prose);
   if (claims.size) {
     answer.claims = [...claims];
     answer.claims[0][1].push(...context);
+  } else {
+    answer.prose = "## Findings\n## Open gaps\nNo verified observation";
+    answer.claims = [["No verified observation", context]];
   }
   return answer;
 }
@@ -125,9 +111,10 @@ function respond() {
     if (text === "Repeat") return { keep: true, redundant: true, answer: text };
     return { keep: text !== "Talking head", answer: "«" + text + "»" };
   }
-  if (prompt.includes("Check the entire note")) return "VERDICT: PASS";
+  if (prompt.includes("Review one section"))
+    return JSON.stringify(review(prompt));
   if (prompt.includes("Draft ONE"))
-    return draft(prompt.slice(prompt.indexOf("Begin with ---")));
+    return draft(prompt.slice(prompt.indexOf("Draft ONE")));
   throw Error("Unrecognised request");
 }
 
@@ -143,7 +130,7 @@ const tokens = (text) => Math.ceil(Buffer.byteLength(text) / 4);
 appendFileSync(
   "metrics",
   JSON.stringify({
-    review: prompt.includes("Check the entire note"),
+    review: prompt.includes("Review one section"),
     stage,
     ms: performance.now(),
     input: tokens(prompt),

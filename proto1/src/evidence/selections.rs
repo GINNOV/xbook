@@ -2,15 +2,19 @@
 use super::*;
 use std::fmt::Write;
 
+#[derive(PartialEq)]
 pub struct Selection {
+    pub source: &'static str,
+    pub embed: Option<String>,
     pub category: Category,
     pub original: String,
     pub citation: Citation,
-    pub image: Option<EvidenceRecord>,
+    pub record: EvidenceRecord,
 }
 
 impl Selection {
     fn text(
+        source: &'static str,
         segment: &Segment,
         bytes: Range<usize>,
         attribution: String,
@@ -19,6 +23,8 @@ impl Selection {
     ) -> Self {
         let fields = segment.evidence.fields();
         Self {
+            source,
+            embed: None,
             category,
             original,
             citation: Citation {
@@ -30,7 +36,7 @@ impl Selection {
                 hash: fields.hash.clone(),
                 attribution,
             },
-            image: None,
+            record: segment.evidence.clone(),
         }
     }
 }
@@ -47,11 +53,13 @@ impl Outline {
                     for (owner, reference, mut line) in self.research_lines(&file)? {
                         // The Markdown citation flattens line breaks. Supply multiline
                         // code exactly as captured to the section writer as well.
+                        ensure!(owner.analysed, "Unanalysed research citation");
                         let quote = owner.lookup(&file, reference, OUTPUT)?;
                         if !line.contains(quote) {
                             line.push_str(quote);
                         }
                         records.push(Selection::text(
+                            source,
                             owner,
                             reference.bytes.clone(),
                             line.lines().next().unwrap_or(source).into(),
@@ -109,6 +117,7 @@ impl Outline {
                         bytes: bytes.clone(),
                     };
                     fallback = Some(Selection::text(
+                        source,
                         owner,
                         bytes,
                         label.clone(),
@@ -126,6 +135,13 @@ impl Outline {
                             })
                             .map(|s| (reference, s))
                     }) else {
+                        ensure!(
+                            !matches!(
+                                finding.category,
+                                Category::Command | Category::Term | Category::Objective
+                            ),
+                            "Required selection lacks analysed evidence"
+                        );
                         continue;
                     };
                     let quote = owner.lookup(&file, reference, OUTPUT)?;
@@ -139,6 +155,7 @@ impl Outline {
                         write!(attribution, " {stamp}")?;
                     }
                     records.push(Selection::text(
+                        source,
                         owner,
                         reference.bytes.clone(),
                         attribution,
@@ -193,6 +210,8 @@ impl Outline {
                 write!(attribution, " at {t}s")?;
             }
             records.push(Selection {
+                source: "visuals",
+                embed: Some(path.clone()),
                 category: Category::VisualCue,
                 original,
                 citation: Citation {
@@ -201,7 +220,7 @@ impl Outline {
                     hash: fields.hash.clone(),
                     attribution,
                 },
-                image: Some(image),
+                record: image,
             });
         }
         if records.is_empty() {
@@ -216,7 +235,14 @@ impl Outline {
         for gap in &self.gaps {
             gaps.push(match gap {
                 Gap::MissingCaptions => "Transcript unavailable".into(),
-                other => serde_json::to_string(other)?,
+                Gap::MissingInterval(time) => format!("Missing caption at {time}"),
+                Gap::Analysis { segment, reason } => {
+                    format!("Segment {segment} was not analysed — {reason}")
+                }
+                Gap::CommentsDisabled => "Comments disabled".into(),
+                Gap::ExtractionLimit(reason) => format!("Capture limit — {reason}"),
+                Gap::HiddenSection(name) => format!("Hidden section — {name}"),
+                Gap::Unavailable(reason) => format!("Unavailable — {reason}"),
             });
         }
         let path = state.artifact_path("visuals");
