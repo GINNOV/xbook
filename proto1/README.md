@@ -40,7 +40,7 @@ Copy the **whole run folder** under `proto1/runs/` into your Obsidian vault. Ope
 
 - `<link_id>_note.md` contains a summary, short sections, inline sources and links to the evidence.
 - `<link_id>_debug.md` records what ran, what was skipped and why. The detailed link choices and visual manifest live in `_plan.md` and `_visuals.md`.
-- Separate files hold metadata, descriptions, transcripts, comments, threads, OCR and extracted linked pages where applicable. Long sources may be shortened for the model. The captured files remain available to inspect.
+- Separate files hold metadata, descriptions, transcripts, comments, threads, OCR and extracted linked pages where applicable. The outline in `<link_id>_outline.json` records sections, exact original byte ranges, selected findings and capture or analysis gaps.
 
 XBook checks the note's URLs and embeds against the run and asks the selected model to review claims against the evidence. A failed review gets one revision. If it still fails, the evidence and debug log remain available without a final note. The model review can miss errors. Use the citations to verify important claims.
 
@@ -104,7 +104,7 @@ node --test tests/controller.test.mjs
    The interrupted attempt retires. The resumed attempt uses the same space.
 2. The second test sends `stop` to a stuck child. Expect an unconfirmed browser
    stop. Neither takeover nor a reader-owned page permits resume or cleanup.
-   After control returns, expect stage 5, one prior model call charged,
+   After control returns, expect stage 5, two prior calls charged (analysis and planning),
    no repeated ingest, and a single finish in a separate round.
 3. Check that the other tests pass, including late media, duplicate events,
    changed evidence, consent, noisy pipes, blocked OCR and model calls, and
@@ -300,14 +300,50 @@ node tests/compare.mjs target/before.json target/missing.json
 Expect a nonzero benchmark exit and `missing:linked` under `long-sources`,
 with the Git control unchanged. No source or saved personal note is edited.
 
-With `evidence-2`, the ad-and-stall case requires the final diagram and claim.
-The second inspection brings that case to five calls and about 3,130 estimated
-tokens, with a 3,500-token limit. Depth one still misses the install
-instruction and the long case
-loses the transcript key, recovery screen and a restart step beyond the page
-cutoff. Missing captions and inferred speech are checked separately. Only
-listed misses are tolerated. New regressions fail. When a fix lands, remove
-its allowance and update the applicable gap expectation and fixture revision.
+With `evidence-3`, the transcript key, recovery screen, linked key and restart step
+are required. The first page now places its key beyond 24,000 characters.
+The only allowed miss is the depth-two install instruction. The measured
+call ceilings include section analysis. Small captures add one batch.
+The constrained long case uses 27 analysis calls plus link planning,
+frame planning, one inspection, writing and review. It uses about 49,100
+estimated tokens overall. The profile ledger still reserves the full output
+allowance on every call, so smaller windows can exhaust it sooner.
+
+### Inspect long evidence (issue #91)
+
+Use stable Rust and Node 24 or newer. Install the repository dependencies
+with `npm ci --ignore-scripts` at the root. Run these commands from `proto1/`.
+The printed revision identifies the CLI and fixtures. Both tests run the
+real CLI in disposable folders with synthetic pages and model stand-ins.
+
+```sh
+git rev-parse HEAD
+node --test tests/evidence.test.mjs
+```
+
+1. The first test uses `--analysis-bytes 24576`. Check the printed
+   `evidence-3` objectives for `Recovery key amber-73` and `Override key indigo-42`.
+   It checks each original range against the captured bytes and requires
+   the final screen without a replay timestamp. The 30-comment limit is explicit.
+2. The second removes the captions, closes a section on a linked page and
+   disables comment capture. Expect transcript unavailable, comments disabled
+   and hidden section on Link #1. The description stays separate from speech.
+
+Each outline section owns a half-open range of segment indices. Each segment
+owns a disjoint UTF-8 byte range in its named Markdown file. Look up a
+finding by its evidence ID and half-open byte range. `Segment::lookup` checks
+the ID, byte limit, boundaries and segment hash before returning the original.
+The outline covers captured text only. Quiet intervals between observed
+timestamps may split topics but do not establish missing speech. Empty or
+untimed rows appear as gaps. Comments are a visible sample. Hidden material
+and skipped links remain unavailable. A failed or invalid assessment leaves
+an analysis gap for the affected segment.
+
+The default 32,768-byte analysis window reserves 16,384 bytes for output
+and 2,048 for instructions, glossary and references. Up to 160 bytes of
+prior context are read-only. Batch sizes include JSON escaping. Planning,
+writing and review use separate bounded excerpts of the originals. The
+complete outline survives when those excerpts omit selections.
 
 ### Inspect the research budget (issue #83)
 

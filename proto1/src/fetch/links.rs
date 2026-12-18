@@ -17,7 +17,6 @@ pub struct FetchedResource {
 pub fn fetch_approved_links(state: &mut RunState) -> Result<Vec<FetchedResource>> {
     let plan_links = state.link_plan.pursue.clone();
     let cap = state.budget.max_links;
-    let max_chars = state.budget.max_chars_per_resource;
 
     let mut resources = Vec::new();
     let mut md = String::new();
@@ -34,7 +33,7 @@ pub fn fetch_approved_links(state: &mut RunState) -> Result<Vec<FetchedResource>
 
     for (idx, planned) in plan_links.into_iter().take(cap).enumerate() {
         let num = idx + 1;
-        match fetch_single_resource(state, &planned.url, num, max_chars) {
+        match fetch_single_resource(state, &planned.url, num) {
             Ok(res) => {
                 md.push_str(&format!("## [Link #{}] {}\n\n", num, res.title));
                 md.push_str(&format!("- **URL:** {}\n", res.url));
@@ -74,6 +73,9 @@ pub fn fetch_approved_links(state: &mut RunState) -> Result<Vec<FetchedResource>
                 resources.push(res);
             }
             Err(err) => {
+                state
+                    .capture_gaps
+                    .push(crate::evidence::Gap::Unavailable(format!("Link #{num}")));
                 md.push_str(&format!("## [Link #{}] (Fetch Failed)\n\n", num));
                 md.push_str(&format!("- **URL:** {}\n", planned.url));
                 md.push_str(&format!("- **Error:** {}\n\n---\n\n", err));
@@ -99,24 +101,24 @@ struct PageImage {
 
 #[derive(Deserialize)]
 struct PageContent {
+    #[serde(default)]
+    hidden: bool,
+    language: Option<String>,
     title: String,
     url: String,
     content: String,
     images: Vec<PageImage>,
 }
 
-fn fetch_single_resource(
-    state: &mut RunState,
-    url: &str,
-    num: usize,
-    max_chars: usize,
-) -> Result<FetchedResource> {
+fn fetch_single_resource(state: &mut RunState, url: &str, num: usize) -> Result<FetchedResource> {
     let page = if let Some(id) = extract_x_status_id(url) {
         let post = super::x::single_post(state, url, &id)?;
         PageContent {
+            hidden: post.hidden,
+            language: post.language.clone(),
             title: post.title(),
             url: url.into(),
-            content: super::truncate_str(&post.markdown(), max_chars),
+            content: post.markdown(),
             images: post
                 .photo_urls
                 .into_iter()
@@ -127,12 +129,15 @@ fn fetch_single_resource(
                 .collect(),
         }
     } else {
-        state.jobs.read(
-            &state.run_dir,
-            url,
-            json!({"type":"resource","chars":max_chars}),
-        )?
+        state
+            .jobs
+            .read(&state.run_dir, url, json!({"type":"resource"}))?
     };
+    if page.hidden {
+        state
+            .capture_gaps
+            .push(crate::evidence::Gap::HiddenSection(format!("Link #{num}")));
+    }
     let mut images = Vec::new();
     for (i, image) in page.images.into_iter().take(2).enumerate() {
         let rel = format!(
@@ -157,7 +162,9 @@ fn fetch_single_resource(
     Ok(FetchedResource {
         title: page.title,
         url: page.url,
-        kind: "Ego Lite".into(),
+        kind: page
+            .language
+            .map_or_else(|| "Ego Lite".into(), |lang| format!("Ego Lite · {lang}")),
         content: page.content,
         images,
     })

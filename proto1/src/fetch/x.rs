@@ -9,6 +9,9 @@ use std::fs;
 
 #[derive(Debug, Deserialize)]
 pub struct Post {
+    #[serde(default)]
+    pub hidden: bool,
+    pub language: Option<String>,
     id: String,
     handle: String,
     author_name: String,
@@ -39,6 +42,9 @@ impl Post {
             "[@{}](https://x.com/{}/status/{}) · {}\n\n{}\n\n",
             self.handle, self.handle, self.id, self.created_at, self.text
         );
+        if let Some(lang) = &self.language {
+            md.push_str(&format!("Language: {lang}\n\n"));
+        }
         if self.paid_partnership {
             md.push_str("Paid partnership\n\n");
         }
@@ -170,6 +176,18 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
         }
     }
 
+    use crate::evidence::Gap;
+    state.capture_gaps.push(Gap::ExtractionLimit(format!(
+        "X visible conversation: {boundary}"
+    )));
+    if limit == 0 {
+        state.capture_gaps.push(Gap::CommentsDisabled);
+    }
+    if comments.len() >= limit && limit > 0 {
+        state
+            .capture_gaps
+            .push(Gap::ExtractionLimit(format!("X replies: {limit}")));
+    }
     let mut candidates = Vec::new();
     let mut media = HashSet::new();
     let mut media_count = 0;
@@ -189,6 +207,11 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
             } else {
                 format!("Reply @{}", p.handle)
             };
+            if p.hidden {
+                state
+                    .capture_gaps
+                    .push(Gap::HiddenSection(format!("X post {}", p.id)));
+            }
             let body = p.markdown();
             md.push_str(&format!("## {tag}\n\n{body}"));
             candidates.extend(extract_urls_from_text(&body, &tag));

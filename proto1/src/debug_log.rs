@@ -28,11 +28,11 @@ pub fn flush_debug_file(state: &RunState) -> Result<()> {
     out.push_str(&format!("- **AI Backend:** `{}`\n", state.backend.as_str()));
     out.push_str(&format!("- **Profile:** {:?}\n", state.budget.profile));
     out.push_str(&format!(
-        "- **Budgets:** max_comments={}, max_links={}, max_depth=1, max_frames={}, max_chars_per_resource={}\n",
+        "- **Budgets:** max_comments={}, max_links={}, max_depth=1, max_frames={}, analysis_bytes={}\n",
         state.budget.max_comments,
         state.budget.max_links,
         state.budget.max_frames,
-        state.budget.max_chars_per_resource
+        state.budget.analysis_bytes
     ));
     if !state.extra_urls.is_empty() {
         out.push_str(&format!(

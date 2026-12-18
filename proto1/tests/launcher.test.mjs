@@ -193,7 +193,7 @@ test("45 s wait, delayed child confirmation, checkpoint and repeat identity", as
     inspected,
     /planned 2 · attempted 1 · captured 0 · inspected 0 · retained 0 · embedded 0/,
   );
-  assert.match(inspected, /Model working · 1 calls/);
+  assert.match(inspected, /Model working · 2 calls/);
   assert.match(await app.until("Paused at checkpoint"), /Pause acknowledged/);
   await app.command("inspect", "paused at checkpoint");
   await app.command("resume", "Resume requested");
