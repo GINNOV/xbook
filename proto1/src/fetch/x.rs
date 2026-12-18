@@ -1,11 +1,36 @@
 use super::{dedup_candidates, extract_urls_from_text, find_duplicate_asset, truncate_str};
 use crate::debug_log::log_debug;
+use crate::evidence::comments::{Conversation, Role, Status};
 use crate::model::{RunState, extract_x_status_id};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
 use std::fs;
+
+#[derive(Debug, Deserialize)]
+struct Quote {
+    id: Option<String>,
+    handle: Option<String>,
+    text: String,
+}
+
+impl Quote {
+    fn attribution(&self) -> String {
+        match (&self.handle, &self.id) {
+            (Some(handle), Some(id)) => format!("[@{handle}](https://x.com/{handle}/status/{id})"),
+            _ => "Unknown quoted author".into(),
+        }
+    }
+
+    fn markdown(&self) -> String {
+        format!(
+            "> Quoted post · {}\n> {}\n\n",
+            self.attribution(),
+            self.text.replace('\n', "\n> ")
+        )
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct Post {
@@ -19,7 +44,7 @@ pub struct Post {
     text: String,
     article_title: Option<String>,
     article_body: Option<String>,
-    quote: Option<String>,
+    quote: Option<Quote>,
     likes: Option<u64>,
     retweets: Option<u64>,
     replies: Option<u64>,
@@ -38,6 +63,14 @@ impl Post {
     }
 
     pub fn markdown(&self) -> String {
+        let mut md = self.own_markdown();
+        if let Some(quote) = &self.quote {
+            md.push_str(&quote.markdown());
+        }
+        md
+    }
+
+    fn own_markdown(&self) -> String {
         let mut md = format!(
             "[@{}](https://x.com/{}/status/{}) · {}\n\n{}\n\n",
             self.handle, self.handle, self.id, self.created_at, self.text
@@ -54,12 +87,6 @@ impl Post {
                 self.article_title.as_deref().unwrap_or("Attached article")
             ));
         }
-        if let Some(quote) = &self.quote {
-            md.push_str(&format!(
-                "> Quoted post\n> {}\n\n",
-                quote.replace('\n', "\n> ")
-            ));
-        }
         for alt in &self.alt {
             md.push_str(&format!("Image description: {alt}\n\n"));
         }
@@ -72,7 +99,7 @@ impl Post {
 }
 
 #[derive(Deserialize)]
-struct Conversation {
+struct CapturedPosts {
     tweets: Vec<Post>,
     boundary: String,
 }
@@ -82,12 +109,12 @@ fn capture(
     url: &str,
     id: &str,
     limit: Option<usize>,
-) -> Result<Conversation> {
+) -> Result<CapturedPosts> {
     let target = match url::Url::parse(url)?.host_str() {
         Some("x.com" | "www.x.com" | "mobile.x.com") => url.to_owned(),
         _ => format!("https://x.com/i/status/{id}"),
     };
-    let data: Conversation = state.jobs.read(
+    let data: CapturedPosts = state.jobs.read(
         &state.run_dir,
         &target,
         json!({"type":"x","id":id,"limit":limit.unwrap_or_default(),"single":limit.is_none()}),
@@ -118,17 +145,14 @@ fn split(posts: Vec<Post>, root_id: &str, handle: &str, limit: usize) -> (Vec<Po
     let mut thread = Vec::new();
     let mut comments = Vec::new();
     let mut past_root = false;
-    let mut replies = 0;
+
     for post in posts {
         let author = post.handle.eq_ignore_ascii_case(handle);
-        if !past_root || (author && replies == 0) {
+        if !past_root || (author && comments.is_empty()) {
             past_root |= post.id == root_id;
             thread.push(post);
         } else {
-            if !author {
-                replies += 1;
-            }
-            if replies > limit {
+            if comments.len() >= limit {
                 break;
             }
             comments.push(post);
@@ -140,12 +164,14 @@ fn split(posts: Vec<Post>, root_id: &str, handle: &str, limit: usize) -> (Vec<Po
 pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
     let id = extract_x_status_id(&state.input).context("Expected an X status link")?;
     let limit = state.budget.max_comments;
-    let Conversation { tweets, boundary } = capture(state, &state.input.clone(), &id, Some(limit))?;
+    let CapturedPosts { tweets, boundary } =
+        capture(state, &state.input.clone(), &id, Some(limit))?;
     let root = tweets
         .iter()
         .find(|p| p.id == id)
         .context("Missing X post")?;
     let handle = root.handle.clone();
+    let empty = root.replies == Some(0);
     let author = format!("{} (@{})", root.author_name, handle);
     state.author = Some(author.clone());
     state.title = Some(root.title());
@@ -166,11 +192,11 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
     let (mut thread, mut comments) = split(tweets, &id, &handle, limit);
     for url in state.extra_urls.clone() {
         let extra = extract_x_status_id(&url).context("Expected an X status for --extra-url")?;
-        if seen.insert(extra.clone()) {
+        if comments.len() < limit && seen.insert(extra.clone()) {
             let post = single_post(state, &url, &extra)?;
             if post.handle.eq_ignore_ascii_case(&handle) {
                 thread.push(post);
-            } else if comments.len() < limit {
+            } else {
                 comments.push(post);
             }
         }
@@ -188,6 +214,16 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
             .capture_gaps
             .push(Gap::ExtractionLimit(format!("X replies: {limit}")));
     }
+    let status = if limit == 0 {
+        Status::Disabled
+    } else if !comments.is_empty() {
+        Status::Collected
+    } else if empty {
+        Status::Empty
+    } else {
+        Status::Unavailable
+    };
+    let mut log = Conversation::new(status, &boundary);
     let mut candidates = Vec::new();
     let mut media = HashSet::new();
     let mut media_count = 0;
@@ -212,7 +248,24 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
                     .capture_gaps
                     .push(Gap::HiddenSection(format!("X post {}", p.id)));
             }
-            let body = p.markdown();
+            let role = if p.id == id {
+                Role::Root
+            } else if suffix == "thread" && p.handle.eq_ignore_ascii_case(&handle) {
+                Role::AuthorContinuation
+            } else {
+                Role::ObservedExchange
+            };
+            let body = p.own_markdown();
+            log.record(
+                suffix,
+                md.len(),
+                p.id.clone(),
+                role,
+                format!(
+                    "[@{}](https://x.com/{}/status/{})",
+                    p.handle, p.handle, p.id
+                ),
+            );
             md.push_str(&format!("## {tag}\n\n{body}"));
             candidates.extend(extract_urls_from_text(&body, &tag));
             if !p.video_thumb_urls.is_empty() {
@@ -246,9 +299,23 @@ pub fn ingest_x(state: &mut RunState) -> Result<XIngestSummary> {
                     Err(e) => md.push_str(&format!("Image unavailable: {e}\n\n")),
                 }
             }
+            if let Some(quote) = &p.quote {
+                log.record(
+                    suffix,
+                    md.len(),
+                    quote
+                        .id
+                        .clone()
+                        .unwrap_or_else(|| format!("quote:{}", p.id)),
+                    Role::QuotedPost,
+                    quote.attribution(),
+                );
+                md.push_str(&quote.markdown());
+            }
         }
         fs::write(state.artifact_path(suffix), md)?;
     }
+    state.conversation = Some(log);
     fs::write(state.artifact_path("metadata"), metadata)?;
     candidates.retain(|c| extract_x_status_id(&c.url).is_none_or(|id| !seen.contains(&id)));
     state.candidates = dedup_candidates(candidates);

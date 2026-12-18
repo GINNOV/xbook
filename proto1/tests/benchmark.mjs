@@ -204,6 +204,11 @@ async function measure(fixture, cwd, omitLinked) {
     objectives.push({ source, start, end, text });
   }
   const bundle = read("bundle");
+  fixture.inspect?.({
+    outline,
+    bundle,
+    readArtifact: (suffix) => read(join(dir, id + "_" + suffix + ".md")),
+  });
   let note = read(noteFile);
   if (omitLinked && fixture.late)
     note = note.replace(fixture.late.linked + "\n", "");

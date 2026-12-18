@@ -6,11 +6,40 @@ impl Outline {
     // the original rather than citing model prose. Reserve space per file
     // so one long transcript cannot displace the final page.
     fn extract(&self, source: &str, text: &str, limit: usize) -> Result<String> {
-        if text.len() <= limit {
+        let conversation = self.comments.is_some() && matches!(source, "comments" | "thread");
+        if !conversation && text.len() <= limit {
             return Ok(text.into());
         }
         let mut lines = vec![];
-        for section in self.sections.iter().filter(|s| s.source == source) {
+        for (i, section) in self
+            .sections
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.source == source)
+        {
+            let label = if conversation {
+                let Some((role, id)) = self.comments.as_ref().and_then(|r| r.selection(i)) else {
+                    continue;
+                };
+                if role.primary() && text.len() <= limit {
+                    let range = section.segments.clone();
+                    let start = self.segments[range.start].range()?.start;
+                    let end = self.segments[range.end - 1].range()?.end;
+                    lines.push(
+                        text.get(start..end)
+                            .context("Invalid post range")?
+                            .to_owned(),
+                    );
+                    continue;
+                }
+                format!(
+                    "{}{} {id} ",
+                    if role.primary() { "" } else { "Unverified " },
+                    role.label()
+                )
+            } else {
+                String::new()
+            };
             for finding in &section.findings {
                 let original = &finding.originals[0];
                 let owner = self.segments[section.segments.clone()]
@@ -29,7 +58,7 @@ impl Outline {
                 };
                 let attribution = section.attribution.as_deref().unwrap_or_default();
                 lines.push(format!(
-                    "{}..{} {:?}\n{attribution}\n{time}{quote}\n",
+                    "{label}{}..{} {:?}\n{attribution}\n{time}{quote}\n",
                     start, original.bytes.end, finding.category
                 ));
             }
@@ -104,6 +133,9 @@ impl Outline {
             };
             writeln!(bundle, "\n=== FILE: {name} ===\n\n{body}")?;
             files.push(name);
+        }
+        if let Some(report) = &self.comments {
+            writeln!(bundle, "{}", report.guidance())?;
         }
         let mut gaps = String::new();
         for gap in &self.gaps {

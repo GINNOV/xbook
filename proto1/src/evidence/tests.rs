@@ -2,7 +2,14 @@ use super::*;
 use serde_json::{Value, json};
 
 fn fixture(docs: &[Document], ask: impl FnMut(&str) -> Result<String>) -> Result<Outline> {
-    index(docs, RunId::new()?, SourceId::X("1".into()), 24576, ask)
+    index(
+        docs,
+        RunId::new()?,
+        SourceId::X("1".into()),
+        24576,
+        None,
+        ask,
+    )
 }
 
 #[test]
@@ -133,4 +140,65 @@ fn denied_batch_keeps_only_observed_times_and_names_every_gap() -> Result<()> {
         assert!(!outline.segments[i].analysed);
     }
     Ok(())
+}
+
+#[test]
+fn repeated_ids_and_missing_assessments_still_get_one_decision() -> Result<()> {
+    use comments::{Conversation, Role, Status};
+    let mut log = Conversation::new(Status::Collected, "boundary");
+    let mut text = String::from("# Comments\n");
+    for id in ["one", "two", "one"] {
+        log.record(
+            "comments",
+            text.len(),
+            id.into(),
+            Role::Comment,
+            "Sam".into(),
+        );
+        text.push_str("## Sam\n\n");
+        text.push_str(&"é".repeat(4_000));
+    }
+    let outline = index(
+        &[Document {
+            source: "comments",
+            name: "comments.md".into(),
+            kind: EvidenceKind::Comment,
+            text,
+        }],
+        RunId::new()?,
+        SourceId::YouTube("12345678901".into()),
+        24576,
+        Some(&log),
+        |_| Ok("[]".into()),
+    )?;
+    assert_eq!(outline.gaps.len(), outline.segments.len());
+    let report = json!(outline.comments);
+    let rows = report["dispositions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["id"], "one");
+    assert_eq!(rows[0]["sections"], json!([1, 3]));
+    assert_eq!(rows[1]["id"], "two");
+    for row in rows {
+        assert_eq!(row["included"], false);
+        assert_eq!(row["usefulness"], "unknown");
+        assert!(row["reason"].as_str().unwrap().contains("incomplete"));
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_unsupported_comment_timelines() {
+    for text in [
+        "1:23 single timestamp",
+        "0:00 Intro\n0:00 Another intro",
+        "0:00 Intro\n1:40 End\n0:45 Middle",
+        "0:00 Intro\n1:41 Beyond captions",
+        "0:00 Intro\n1:65 Invalid",
+    ] {
+        assert!(partition::timeline(text, 100).is_empty());
+    }
+    assert_eq!(
+        partition::timeline("0:00 Intro\n1:40 Finish", 100),
+        [0, 100]
+    );
 }

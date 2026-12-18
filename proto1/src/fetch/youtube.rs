@@ -1,5 +1,6 @@
 use super::{dedup_candidates, extract_urls_from_text};
 use crate::debug_log::log_debug;
+use crate::evidence::comments::{Conversation, Role, Status};
 use crate::model::{RunState, extract_youtube_id, format_timestamp};
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -23,8 +24,7 @@ struct Video {
     missing_intervals: Vec<String>,
     #[serde(default)]
     hidden_description: bool,
-    #[serde(default)]
-    comments_disabled: bool,
+    comments_status: Option<Status>,
     transcript_language: Option<String>,
     title: String,
     channel: String,
@@ -102,16 +102,26 @@ pub fn ingest_youtube(state: &mut RunState) -> Result<YouTubeIngestSummary> {
             .into_iter()
             .map(Gap::MissingInterval),
     );
-    if state.budget.max_comments == 0 || video.comments_disabled {
-        gaps.push(Gap::CommentsDisabled);
+    let status = if state.budget.max_comments == 0 {
+        Status::Disabled
     } else if video.comments.is_empty() {
-        gaps.push(Gap::Unavailable("No visible comments".into()));
+        video.comments_status.unwrap_or(Status::Unavailable)
     } else {
-        gaps.push(Gap::ExtractionLimit(format!(
+        Status::Collected
+    };
+    match status {
+        Status::Disabled => gaps.push(Gap::CommentsDisabled),
+        Status::Unavailable => gaps.push(Gap::Unavailable("No visible comments".into())),
+        Status::Empty => (),
+        Status::Collected => gaps.push(Gap::ExtractionLimit(format!(
             "{} visible top-level comments only",
             video.comments.len()
-        )));
+        ))),
     }
+    state.conversation = Some(Conversation::new(
+        status,
+        "YouTube top-level comments in display order",
+    ));
     fs::write(state.artifact_path("metadata"), meta)?;
     save_evidence(
         state,
@@ -152,7 +162,28 @@ fn save_evidence(
     let mut md = format!(
         "# Top comments\n\nCaptured {count} of up to {limit} in YouTube display order.\n\n"
     );
+    let conversation = state
+        .conversation
+        .as_mut()
+        .context("Missing comment capture")?;
     for (i, c) in comments.iter().take(limit).enumerate() {
+        let id = c
+            .url
+            .as_deref()
+            .and_then(|u| url::Url::parse(u).ok())
+            .and_then(|u| {
+                u.query_pairs()
+                    .find(|(k, _)| k == "lc")
+                    .map(|(_, v)| v.into_owned())
+            })
+            .filter(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            })
+            .unwrap_or_else(|| format!("local:{}", i + 1));
+        conversation.record("comments", md.len(), id, Role::Comment, c.author.clone());
         let tag = format!("Comment {}", c.author);
         let pin = if c.pinned { " · pinned" } else { "" };
         let likes = c
