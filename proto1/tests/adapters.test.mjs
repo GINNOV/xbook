@@ -202,6 +202,26 @@ test("documentation and generic pages exclude chrome and hidden text", async (t)
   }
 });
 
+test("hidden controls leave verified Gist content unchanged without masking a real gate", async (t) => {
+  const { run, calls } = fixture(t);
+  const url = "https://gist.github.com/alice/1234";
+  const body = "<main><pre>Install the offline package.</pre></main>";
+  const modal = '<div aria-modal="true" style="visibility:hidden"><h1>Sign in</h1></div>';
+  const login = '<form action="/login" hidden><input type="password"></form>';
+  const control = await run(url, body);
+  assert.equal(control.value.content, "Install the offline package.");
+  for (const hidden of [modal, login]) {
+    const result = await run(url, hidden + body);
+    assert.deepEqual(result.value, control.value);
+    assert.deepEqual(result.requests, [url]);
+  }
+  assert.ok(!calls.includes("handoff"));
+  await run(url, modal + '<div aria-modal="true">Sign in</div>' + body, {
+    failure: /access_required: sign_in/,
+  });
+  assert.equal(calls.filter((call) => call === "handoff").length, 1);
+});
+
 test("login, consent and uncertain access stop without a second request", async (t) => {
   for (const html of [
     "<form><input type=password></form>",

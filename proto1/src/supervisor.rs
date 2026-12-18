@@ -81,6 +81,7 @@ pub struct Supervisor {
     clock: Option<Instant>,
     retry_limit: Option<Duration>,
     pub cancel: Cancel,
+    browser_stop: Option<&'static str>,
     _lock: Option<std::fs::File>,
 }
 
@@ -238,8 +239,46 @@ impl Supervisor {
         }
     }
 
+    // Several optional consumers settle charges and check the gate before
+    // examining the capture result. Retain the first safe reason until resume.
+    pub(crate) fn halt_browser(&mut self, reason: &str) -> anyhow::Error {
+        let message = match reason {
+            "access_required: sign_in" => {
+                "Sign-in prompt visible. Complete sign-in in Ego Lite, return control and explicitly resume."
+            }
+            "access_required: consent" => {
+                "Consent prompt visible. Review your choices in Ego Lite, return control and explicitly resume."
+            }
+            "access_required: challenge" => {
+                "Verification challenge detected. Complete the challenge in Ego Lite, return control and explicitly resume."
+            }
+            "access_required: denied" => {
+                "Access denied. Check your permissions before choosing resume."
+            }
+            "access_required: rate_limit" => "Request rate limited. Wait before choosing resume.",
+            "access_required" => {
+                "Access is unclear. Inspect the page in Ego Lite and resume only when readable and back under agent control."
+            }
+            "ownership_lost" => {
+                "Browser ownership lost. Return control in Ego Lite before choosing resume."
+            }
+            "unsafe_destination" | "unverified_navigation" => {
+                "Destination could not be verified. Check the link before choosing resume."
+            }
+            _ => {
+                "Could not verify the capture. Check Ego Lite and the page before choosing resume."
+            }
+        };
+        self.cancel = Cancel::Halt;
+        let first = *self.browser_stop.get_or_insert(message);
+        anyhow::anyhow!("Ego Lite: {first}")
+    }
+
     pub fn gate(&mut self) -> Result<()> {
         ensure!(self.progress.is_some(), "Resume the run first");
+        if let Some(message) = self.browser_stop {
+            anyhow::bail!("Ego Lite: {message}");
+        }
         ensure!(
             self.poll() == Cancel::Active,
             "Dispatch halted: {:?}",

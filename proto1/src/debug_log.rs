@@ -23,7 +23,6 @@ pub fn flush_debug_file(state: &RunState) -> Result<()> {
     let mut out = String::new();
     out.push_str(&format!("# Debug Trace — `{}`\n\n", state.link_id));
     out.push_str("## Run Configuration\n\n");
-    out.push_str(&format!("- **Input:** `{}`\n", state.input));
     out.push_str(&format!("- **Detected Kind:** `{}`\n", state.kind.as_str()));
     out.push_str(&format!("- **AI Backend:** `{}`\n", state.backend.as_str()));
     out.push_str(&format!("- **Profile:** {:?}\n", state.budget.profile));
@@ -37,8 +36,8 @@ pub fn flush_debug_file(state: &RunState) -> Result<()> {
     ));
     if !state.extra_urls.is_empty() {
         out.push_str(&format!(
-            "- **Extra URLs:** {}\n",
-            state.extra_urls.join(", ")
+            "- **Extra URL count:** {}\n",
+            state.extra_urls.len()
         ));
     }
     out.push('\n');
