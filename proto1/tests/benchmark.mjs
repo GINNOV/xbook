@@ -70,12 +70,14 @@ async function capture(cwd, source, input) {
       "run",
       "--backend",
       "codex",
+      "--analysis-bytes",
+      String(source.analysisBytes ?? profile.analysisBytes),
       "--max-frames",
       String(profile.maxFrames),
       "--max-links",
       String(profile.maxLinks),
       "--max-comments",
-      String(profile.maxComments),
+      String(source.maxComments ?? profile.maxComments),
       input,
     ],
     {
@@ -166,6 +168,41 @@ async function measure(fixture, cwd, omitLinked) {
       100000
   )
     throw Error("Late transcript fact was lost or moved inside the preview");
+  const outline = JSON.parse(read(join(dir, id + "_outline.json")));
+  const { sections, segments, gaps } = outline;
+  if (segments.some((s) => !s.analysed) || gaps.some((gap) => gap.analysis))
+    throw Error("Incomplete segment analysis");
+  const objectives = [];
+  for (const [key, fact] of Object.entries(fixture.late ?? {})) {
+    const source = key === "linked" ? "linked_resources" : key;
+    const matches = sections
+      .filter((s) => s.source === source)
+      .flatMap((s) => s.findings)
+      .filter((f) => f.category === "objective" && f.text.includes(fact));
+    if (matches.length !== 1)
+      throw Error("Missing or repeated objective " + fact);
+    const { text, originals } = matches[0];
+    const [
+      {
+        evidence_id,
+        bytes: { start, end },
+      },
+    ] = originals;
+    const owner = segments.find(
+      (s) => s.evidence.evidence_id === evidence_id,
+    )?.evidence;
+    const bytes = readFileSync(join(cwd, dir, id + "_" + source + ".md"));
+    if (
+      !owner ||
+      originals.length !== 1 ||
+      start < (key === "linked" ? 24000 : 100000) ||
+      owner.capture.locator.text.start_byte > start ||
+      owner.capture.locator.text.end_byte < end ||
+      bytes.subarray(start, end).toString() !== text
+    )
+      throw Error("Invalid original range for " + fact);
+    objectives.push({ source, start, end, text });
+  }
   const bundle = read("bundle");
   let note = read(noteFile);
   if (omitLinked && fixture.late)
@@ -210,12 +247,22 @@ async function measure(fixture, cwd, omitLinked) {
   return {
     id: fixture.id,
     ...outcome,
+    evidence: { segments: segments.length, gaps, objectives },
     ms: { ...time, ...ms },
     calls,
     estimatedTokens: { input: inputTokens, output: outputTokens },
     events: rounds.filter((line) => /^(ad|seek|timeout|captured)/.test(line)),
     embedded,
   };
+}
+
+export async function replayEvidence(fixture, omitLinked = false) {
+  const cwd = mkdtempSync(join(tmpdir(), "xbook-bench-"));
+  try {
+    return await measure(fixture, cwd, omitLinked);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 export async function benchmark({ omitLinked = false, keys = [] } = {}) {
@@ -228,13 +275,10 @@ export async function benchmark({ omitLinked = false, keys = [] } = {}) {
   const inputHash = hash(JSON.stringify(inputs));
   const cases = [];
   for (const fixture of inputs) {
-    const cwd = mkdtempSync(join(tmpdir(), "xbook-bench-"));
     try {
-      cases.push(await measure(fixture, cwd, omitLinked));
+      cases.push(await replayEvidence(fixture, omitLinked));
     } catch (error) {
       cases.push({ id: fixture.id, regressions: [error.message] });
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
     }
   }
   return { build, revision, inputHash, profile, cases };

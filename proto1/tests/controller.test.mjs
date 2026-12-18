@@ -129,17 +129,17 @@ test("stuck stop remains unconfirmed, takeover blocks resume, verified restart r
   for (const mode of ["takeover", "reader"]) {
     assert.match(await f.start(mode, resume).end(1), /ownership/);
     assert.doesNotMatch(f.trace(), /finish/);
-    assert.equal(f.trace().match(/model/g).length, 1);
+    assert.equal(f.trace().match(/model/g).length, 2);
   }
   console.log(
     "Stop unconfirmed. Takeover and reader page blocked resume and cleanup.",
   );
   const output = await f.start("ready", resume).end(0);
-  assert.match(output, /Verified checkpoint. Charged model calls = 1/);
+  assert.match(output, /Verified checkpoint. Charged model calls = 2/);
   assert.doesNotMatch(output, /Running Stage [1-4]/);
   assert.equal(f.trace().match(/youtube/g).length, 1);
   assert.equal(f.trace().match(/finish/g).length, 1);
-  console.log("Resumed at stage 5 with one charged call. Finished once.");
+  console.log("Resumed at stage 5 with two charged calls. Finished once.");
 });
 
 for (const mode of ["late", "duplicate", "consent"]) {

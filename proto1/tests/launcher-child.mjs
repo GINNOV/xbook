@@ -1,3 +1,4 @@
+import { analyse } from "./evidence-model.mjs";
 // Disposable launcher probe. Stand in for Ego and Codex at their process boundaries.
 import {
   readFileSync,
@@ -11,7 +12,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 const script = readFileSync(0, "utf8");
 const log = (message) => appendFileSync("trace", message + "\n");
 if (process.argv[2] === "codex") {
-  if (script.includes("selecting key video frames")) {
+  if (script.includes("Analyse evidence segments")) {
+    console.log(JSON.stringify(analyse(script)));
+  } else if (script.includes("selecting key video frames")) {
     console.log(
       JSON.stringify({
         frames: [20, 40].map((timestamp_sec) => ({

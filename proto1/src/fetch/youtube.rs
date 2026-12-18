@@ -19,6 +19,13 @@ struct Comment {
 
 #[derive(Deserialize)]
 struct Video {
+    #[serde(default)]
+    missing_intervals: Vec<String>,
+    #[serde(default)]
+    hidden_description: bool,
+    #[serde(default)]
+    comments_disabled: bool,
+    transcript_language: Option<String>,
     title: String,
     channel: String,
     date: Option<String>,
@@ -74,6 +81,36 @@ pub fn ingest_youtube(state: &mut RunState) -> Result<YouTubeIngestSummary> {
             Ok(_) => meta.push_str("- Video thumbnail: assets/thumbnail.jpg\n"),
             Err(e) => log_debug(state, "Ego Lite", "Thumbnail unavailable", e.to_string()),
         }
+    }
+    use crate::evidence::Gap;
+    if let Some(language) = video.transcript_language {
+        meta.push_str(&format!("- Transcript language: {language}\n"));
+    }
+    let gaps = &mut state.capture_gaps;
+    if video.transcript.is_empty() {
+        gaps.push(Gap::MissingCaptions);
+    }
+    if video.hidden_description {
+        gaps.push(Gap::HiddenSection("Description".into()));
+    }
+    if video.description.is_empty() {
+        gaps.push(Gap::Unavailable("Description".into()));
+    }
+    gaps.extend(
+        video
+            .missing_intervals
+            .into_iter()
+            .map(Gap::MissingInterval),
+    );
+    if state.budget.max_comments == 0 || video.comments_disabled {
+        gaps.push(Gap::CommentsDisabled);
+    } else if video.comments.is_empty() {
+        gaps.push(Gap::Unavailable("No visible comments".into()));
+    } else {
+        gaps.push(Gap::ExtractionLimit(format!(
+            "{} visible top-level comments only",
+            video.comments.len()
+        )));
     }
     fs::write(state.artifact_path("metadata"), meta)?;
     save_evidence(

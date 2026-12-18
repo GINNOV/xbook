@@ -1,11 +1,12 @@
 // Input material and independent outcome checks. Only the material reaches the
 // browser. Neither the planner nor the writer receives the answer key.
-export const revision = "evidence-2";
+export const revision = "evidence-3";
 export const profile = {
   name: "offline",
   maxFrames: 5,
   maxLinks: 3,
   maxComments: 30,
+  analysisBytes: 32768,
 };
 export const replayTargets = [408, 502, 681, 894, 3274];
 const docs = "https://docs.example.org/";
@@ -30,8 +31,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       },
       visuals: ["git-1", "git-2", "git-3", "git-4", "git-5"],
       forbidden: ["git add ."],
-      calls: 9,
-      tokenLimit: 46000,
+      calls: 15,
+      tokenLimit: 28000,
     },
     {
       id: "dense-screen",
@@ -52,8 +53,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       },
       visuals: ["terminal"],
       forbidden: ["--force"],
-      calls: 5,
-      tokenLimit: 3400,
+      calls: 6,
+      tokenLimit: 5000,
     },
     {
       id: "announcement",
@@ -61,8 +62,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       required: { launch: "Orchid preview opens Friday" },
       forbidden: ["free forever", "npm install", "General availability"],
       checkEdits: true,
-      calls: 2,
-      tokenLimit: 1500,
+      calls: 3,
+      tokenLimit: 2100,
     },
     {
       id: "exchange",
@@ -83,8 +84,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         followup: "@alice Confirmed for laptops",
       },
       forbidden: ["@alice Limit to 2", "Recommendation"],
-      calls: 2,
-      tokenLimit: 14600,
+      calls: 4,
+      tokenLimit: 9900,
     },
     {
       id: "second-level",
@@ -101,8 +102,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         instruction: "orchid init --local",
       },
       known: ["missing:instruction"],
-      calls: 3,
-      tokenLimit: 2200,
+      calls: 4,
+      tokenLimit: 3000,
     },
     {
       id: "architecture",
@@ -111,8 +112,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       required: { route: "Gateway -> Queue -> Worker" },
       visuals: ["architecture"],
       forbidden: ["Gateway -> Worker"],
-      calls: 3,
-      tokenLimit: 2100,
+      calls: 4,
+      tokenLimit: 2700,
     },
     {
       id: "outdated",
@@ -126,8 +127,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       },
       required: { obsolete: "Retired in 2020" },
       forbidden: ["legacy setup today"],
-      calls: 2,
-      tokenLimit: 1500,
+      calls: 3,
+      tokenLimit: 2100,
     },
     {
       id: "missing-captions",
@@ -135,8 +136,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       required: { topic: "Workshop on backups" },
       gaps: { captions: "Transcript unavailable" },
       forbidden: ["speaker said"],
-      calls: 3,
-      tokenLimit: 2400,
+      calls: 4,
+      tokenLimit: 4000,
     },
     {
       id: "ads-stall",
@@ -158,8 +159,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
       visuals: ["start", "finish"],
       gaps: { stall: "extraction failed" },
       forbidden: ["Sponsor coupon"],
-      calls: 5,
-      tokenLimit: 3500,
+      calls: 6,
+      tokenLimit: 5200,
     },
     {
       id: "dated-conflict",
@@ -172,12 +173,13 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         update: "2025 default: port 4100",
       },
       forbidden: ["2025 default: port 3000"],
-      calls: 3,
-      tokenLimit: 2200,
+      calls: 4,
+      tokenLimit: 2900,
     },
     {
       id: "long-sources",
       source: {
+        analysisBytes: 24576,
         description: manual + " " + examples,
         rows: [
           { text: "«Select the offline profile»" },
@@ -189,7 +191,7 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         ],
         pages: {
           [manual]:
-            filler.repeat(140) +
+            filler.repeat(480) +
             "«Override key " +
             linkedKey +
             "» " +
@@ -209,10 +211,8 @@ export function fixtures(transcriptKey = "amber-73", linkedKey = "indigo-42") {
         linked: "Override key " + linkedKey,
       },
       visuals: ["recovery"],
-      gaps: { transcript: "Truncated at 100000", page: "[truncated]" },
-      known: ["missing:restart", "missing:transcript", "visual:recovery"],
-      calls: 4,
-      tokenLimit: 67500,
+      calls: 32,
+      tokenLimit: 55000,
     },
   ];
 }

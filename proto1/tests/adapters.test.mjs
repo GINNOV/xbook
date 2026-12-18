@@ -198,6 +198,7 @@ test("documentation and generic pages exclude chrome and hidden text", async (t)
         ">",
     );
     assert.equal(result.value.content, "Configure the offline profile");
+    assert.equal(result.value.hidden, true);
   }
 });
 
@@ -369,4 +370,23 @@ test("a late document replacement cannot race publication", async (t) => {
   });
   assert.deepEqual(result.requests, [docs]);
   assert.deepEqual(result.rejected, [late]);
+});
+
+test("missing caption row is reported without interpolating a timestamp", async (t) => {
+  const { run } = fixture(t);
+  const result = await run(
+    video,
+    watch(
+      transcript +
+        transcript.replace("0:10", "0:17").replace("Create a branch.", "") +
+        transcript
+          .replace("0:10", "")
+          .replace("Create a branch.", "Passaggio finale."),
+    ),
+  );
+  assert.deepEqual(result.value.transcript, [
+    "[0:10] Create a branch.",
+    "Passaggio finale.",
+  ]);
+  assert.deepEqual(result.value.missing_intervals, ["0:17", "untimed row 3"]);
 });

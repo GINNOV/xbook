@@ -247,6 +247,9 @@ async function youtube() {
         : null,
       thumbnail: document.querySelector('meta[property="og:image"]')?.content,
       description,
+      hidden_description: !!desc?.querySelector(
+        "[hidden], [aria-hidden=true], details:not([open])",
+      ),
     };
   });
 
@@ -267,24 +270,37 @@ async function youtube() {
           "ytd-watch-flexy transcript-segment-view-model, ytd-watch-flexy ytd-transcript-segment-renderer",
         ),
     );
-  video.transcript = await step("evaluate", () =>
-    [
-      ...document.querySelectorAll(
-        "ytd-watch-flexy transcript-segment-view-model, ytd-watch-flexy ytd-transcript-segment-renderer",
-      ),
-    ]
-      .map((row) => [
-        row
+  Object.assign(
+    video,
+    await step("evaluate", () => {
+      const rows = [
+        ...document.querySelectorAll(
+          "ytd-watch-flexy transcript-segment-view-model, ytd-watch-flexy ytd-transcript-segment-renderer",
+        ),
+      ];
+      const transcript = [];
+      const missing_intervals = [];
+      for (const [index, row] of rows.entries()) {
+        const time = row
           .querySelector(".segment-timestamp, [aria-hidden=true]")
-          ?.textContent.trim(),
-        row.querySelector(".segment-text, span[role=text]")?.textContent.trim(),
-      ])
-      .filter(
-        ([time, text]) =>
-          /^(?:\d+:)?\d{1,2}:[0-5]\d$/.test(time) &&
-          /[\p{L}\p{N}]/u.test(text || ""),
-      )
-      .map(([time, text]) => "[" + time + "] " + text),
+          ?.textContent.trim();
+        const text = row
+          .querySelector(".segment-text, span[role=text]")
+          ?.textContent.trim();
+        const timed = /^(?:\d+:)?\d{1,2}:[0-5]\d$/.test(time);
+        if (!text || !timed || row.closest("[hidden], [aria-hidden=true]")) {
+          missing_intervals.push(timed ? time : "untimed row " + (index + 1));
+        }
+        if (text && !row.closest("[hidden], [aria-hidden=true]"))
+          transcript.push(timed ? "[" + time + "] " + text : text);
+      }
+      return {
+        transcript,
+        missing_intervals,
+        transcript_language:
+          rows[0]?.querySelector("[lang]")?.lang || rows[0]?.lang || null,
+      };
+    }),
   );
 
   if (
@@ -332,6 +348,15 @@ async function youtube() {
     )
       break;
   }
+  video.comments_disabled = await step(
+    "evaluate",
+    () =>
+      !!document.querySelector("ytd-comments [data-comments-disabled=true]") ||
+      /comments are turned off|comments (?:are )?disabled|commenti sono disattivati/i.test(
+        document.querySelector("ytd-comments ytd-message-renderer")
+          ?.innerText || "",
+      ),
+  );
   video.comments = await step(
     "evaluate",
     (limit) =>
@@ -662,6 +687,10 @@ async function xPost() {
           created_at:
             status.querySelector("time")?.dateTime || status.innerText.trim(),
           text: body?.innerText.trim() || "",
+          language: body?.lang || null,
+          hidden: !!art.querySelector(
+            '[data-testid="tweet-text-show-more-link"], [data-testid="tweetText"] [hidden]',
+          ),
           likes: count(/\b(likes?|mi piace)\b/i),
           retweets: count(/\b(reposts?|retweets?|repost)\b/i),
           replies: count(/\b(repl(y|ies)|rispost[ae])\b/i),
@@ -760,7 +789,7 @@ async function xPost() {
 async function resource() {
   const result = await step(
     "evaluate",
-    (limit) => {
+    () => {
       const github = /^(www\.)?github\.com$/.test(location.hostname);
       if (
         github &&
@@ -804,14 +833,26 @@ async function resource() {
       );
       const parts = [];
       let prose = "";
+      let hidden = false;
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const el = node.parentElement;
         const text = node.textContent.trim();
-        if (!text || !visible(el)) continue;
-        parts.push(text);
+        if (!text) continue;
         if (
-          !el.closest("a, h1, h2, h3, h4, h5, h6, [role=heading], [role=link]")
-        )
+          !visible(el) ||
+          (el.closest("details:not([open])") && !el.closest("summary"))
+        ) {
+          if (
+            !el.closest(
+              "nav, header, footer, aside, form, button, script, style, noscript, template",
+            )
+          )
+            hidden = true;
+          continue;
+        }
+        const heading = el.closest("h1, h2, h3, h4, h5, h6, [role=heading]");
+        parts.push(heading ? "### " + text : text);
+        if (!el.closest("a, h1, h2, h3, h4, h5, h6, [role=heading], [role=link]"))
           prose += text;
       }
       if ((prose.match(/[\p{L}\p{N}]/gu) || []).length < 12) return null;
@@ -835,12 +876,12 @@ async function resource() {
       return {
         title: document.title,
         url: location.href,
-        content:
-          text.slice(0, limit) + (text.length > limit ? "\n[truncated]" : ""),
+        content: text,
+        hidden,
+        language: article.closest("[lang]")?.lang || null,
         images,
       };
     },
-    action.chars,
   );
   if (!result)
     throw new Failure(

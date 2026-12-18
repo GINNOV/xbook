@@ -1,3 +1,4 @@
+import { analyse } from "./evidence-model.mjs";
 // No browser or provider is connected. Exercise the embedded cooperative wait
 // and ownership checks, injecting protocol faults only at the child boundary.
 import {
@@ -23,7 +24,9 @@ if (tool === "tesseract") {
   console.log("header");
 } else if (tool === "codex") {
   log("model");
-  if (input.includes("selecting key video frames")) {
+  if (input.includes("Analyse evidence segments")) {
+    console.log(JSON.stringify(analyse(input)));
+  } else if (input.includes("selecting key video frames")) {
     console.log(
       JSON.stringify({
         frames:

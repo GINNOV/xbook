@@ -62,7 +62,8 @@ pub struct BudgetConfig {
     pub max_comments: usize,
     pub max_links: usize,
     pub max_frames: usize,
-    pub max_chars_per_resource: usize,
+    #[serde(default = "crate::evidence::default_window")]
+    pub analysis_bytes: usize,
 }
 
 impl Default for BudgetConfig {
@@ -74,7 +75,7 @@ impl Default for BudgetConfig {
             max_comments: limits.comments as usize,
             max_links: limits.pages as usize,
             max_frames: limits.candidates as usize,
-            max_chars_per_resource: 8_000,
+            analysis_bytes: crate::evidence::default_window(),
         }
     }
 }
@@ -255,6 +256,8 @@ pub struct RunState {
     pub link_plan: LinkPlan,
     pub visuals: Vec<VisualAsset>,
     pub debug_entries: Vec<DebugEntry>,
+    #[serde(default)]
+    pub capture_gaps: Vec<crate::evidence::Gap>,
     pub last_message: String,
 }
 
@@ -295,6 +298,7 @@ impl RunState {
             link_plan: LinkPlan::default(),
             visuals: Vec::new(),
             debug_entries: Vec::new(),
+            capture_gaps: Vec::new(),
             last_message: "Press Enter to create the note.".to_string(),
         }
     }
@@ -318,7 +322,9 @@ impl RunState {
     }
 
     pub fn artifact_path(&self, suffix: &str) -> PathBuf {
-        self.run_dir.join(format!("{}_{}.md", self.link_id, suffix))
+        let extension = if suffix == "outline" { "json" } else { "md" };
+        self.run_dir
+            .join(format!("{}_{suffix}.{extension}", self.link_id))
     }
 
     pub fn set_stage(&mut self, stage: StageId, status: StageStatus) {
@@ -344,6 +350,7 @@ impl RunState {
                 "comments",
                 "plan",
                 "linked_resources",
+                "outline",
                 "visuals",
                 "note",
                 "debug",
@@ -355,6 +362,7 @@ impl RunState {
                 "ocr",
                 "plan",
                 "linked_resources",
+                "outline",
                 "visuals",
                 "note",
                 "debug",
@@ -364,6 +372,7 @@ impl RunState {
                 "ocr",
                 "plan",
                 "linked_resources",
+                "outline",
                 "visuals",
                 "note",
                 "debug",
@@ -374,7 +383,7 @@ impl RunState {
             .iter()
             .map(|&suffix| {
                 let path = self.artifact_path(suffix);
-                let filename = format!("{}_{}.md", self.link_id, suffix);
+                let filename = path.file_name().unwrap().to_string_lossy().into_owned();
                 if let Ok(meta) = std::fs::metadata(&path) {
                     let lines = std::fs::read_to_string(&path)
                         .map(|c| c.lines().count())

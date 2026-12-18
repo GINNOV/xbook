@@ -30,6 +30,8 @@ function fixture(t, maxFrames = 0) {
     String.raw`#!/bin/sh
 prompt=$(cat)
 case "$prompt" in
+  *"Analyse evidence segments"*)
+    printf '%s' "$prompt" | node "$ANALYST" ;;
   *"inspecting a real bookmarked image"*)
     echo '{"visual_description":"Source image","cleaned_text":"Captured text"}' ;;
   *"selecting key video frames"*)
@@ -64,6 +66,7 @@ esac
           encoding: "utf8",
           cwd,
           env: {
+            ANALYST: join(import.meta.dirname, "evidence-model.mjs"),
             REVIEW: "PASS",
             PATH: cwd + ":" + process.env.PATH,
             FIXTURE: join(import.meta.dirname, "browser-fixture.mjs"),
@@ -405,8 +408,8 @@ test("the oracle flags unsafe deliveries, missing evidence and cost regressions"
     [{ note: sample.note + "![[../secret]]" }, "escape:note"],
     [{ assets: ["ad"] }, "ad-frame"],
     [{ editsIntact: false }, "lost-edit"],
-    [{ calls: 3 }, "model-calls"],
-    [{ tokens: 2000 }, "tokens"],
+    [{ calls: announcement.calls + 1 }, "model-calls"],
+    [{ tokens: announcement.tokenLimit + 1 }, "tokens"],
   ])
     assert.ok(check(changes).includes(failure), failure);
 
@@ -414,7 +417,7 @@ test("the oracle flags unsafe deliveries, missing evidence and cost regressions"
     (f) => f.id === "long-sources",
   );
   const page = Object.values(long.source.pages)[0];
-  assert.ok(page.indexOf(long.late.linked) > 7500);
+  assert.ok(page.indexOf(long.late.linked) > 24000);
   assert.ok(
     long.source.rows
       .map((row) => row.text)
@@ -426,8 +429,8 @@ test("the oracle flags unsafe deliveries, missing evidence and cost regressions"
     bundle: "Truncated at 100000\n[truncated]",
   });
   assert.ok(regressions.includes("missing:linked"));
-  assert.ok(regressions.includes("hidden:transcript"));
-  assert.ok(regressions.includes("hidden:page"));
+  assert.ok(regressions.includes("unexpected-gap:Truncated at 100000"));
+  assert.ok(regressions.includes("unexpected-gap:[truncated]"));
 });
 
 test("permanent benchmarks discover injected facts without replay timestamps", async (t) => {

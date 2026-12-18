@@ -5,6 +5,7 @@ mod annotate;
 mod budget;
 mod checkpoint;
 mod debug_log;
+mod evidence;
 mod fetch;
 mod model;
 mod pipeline;
@@ -83,6 +84,7 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
     }
     let mut backend = ai::detect_default_backend();
     let mut options = profile::Options::default();
+    let mut window = evidence::default_window();
     let mut extra_urls: Vec<String> = Vec::new();
     let mut extra_notes: Vec<String> = Vec::new();
     let mut input: Option<String> = None;
@@ -101,6 +103,7 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
             }
             "--profile" => options.profile = profile::parse(value()?)?,
             "--goal" => options.goal = value()?.clone(),
+            "--analysis-bytes" => window = value()?.parse()?,
             "--max-links" => options.links = Some(value()?.parse()?),
             "--max-comments" => options.comments = Some(value()?.parse()?),
             "--max-frames" => options.frames = Some(value()?.parse()?),
@@ -122,6 +125,11 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
 
     let mut state = RunState::new(&target, runs_root, backend, BudgetConfig::default());
     options.apply(&mut state);
+    anyhow::ensure!(
+        (24576..=65536).contains(&window),
+        "Choose 24576–65536 analysis bytes"
+    );
+    state.budget.analysis_bytes = window;
     state.extra_urls = extra_urls;
     state.extra_notes = extra_notes;
 
@@ -182,6 +190,7 @@ OPTIONS:
   --profile <NAME>                  quick, deep, comprehensive or auto (default)
   --goal <TEXT>                     Guide auto selection, e.g. triage or tutorial
                                     Uncertain sources default to Deep
+  --analysis-bytes <N>              Evidence window including reserves (24576–65536, default 32768)
   --max-links <N>                   Lower the link cap (0 disables link following)
   --max-comments <N>                Lower the comment cap (0 allowed)
   --max-frames <N>                  Lower the frame candidate cap (0 allowed)

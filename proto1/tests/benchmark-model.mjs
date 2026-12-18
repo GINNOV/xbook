@@ -1,3 +1,4 @@
+import { analyse } from "./evidence-model.mjs";
 // Stand-ins for Codex and Tesseract. Resolve attachments by actual bytes.
 // The only prose copied by the writer is delimited material in the prompt.
 import { readFileSync, appendFileSync, writeFileSync } from "node:fs";
@@ -52,6 +53,7 @@ function draft(bundle) {
 }
 
 function respond() {
+  if (prompt.includes("Analyse evidence segments")) return analyse(prompt);
   if (ocr)
     return "header\n5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t99\t" + observation();
   if (prompt.includes("inspecting a real bookmarked image")) {
