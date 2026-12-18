@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { modelScript } from "./codex-fixture.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -88,6 +89,7 @@ async function capture(cwd, source, input) {
       cwd,
       timeout: 60000,
       env: {
+        ...localConfig(cwd),
         PATH: cwd,
         BENCHMARK: "1",
         NODE: process.execPath,
@@ -125,7 +127,7 @@ async function measure(fixture, cwd, omitLinked) {
   const { source } = fixture;
   const labels = await materialize(cwd, fixture);
   const input = source.image ? "diagram.png" : source.posts ? post : video;
-  writeFileSync(join(cwd, "Cargo.toml"), "");
+  setupRoot(cwd);
   for (const tool of ["ego-browser", "codex", "tesseract"]) {
     const script =
       tool === "ego-browser" ? "browser-fixture" : "benchmark-model";

@@ -6,6 +6,7 @@ mod budget;
 mod checkpoint;
 mod coverage;
 mod debug_log;
+mod destination;
 mod drafting;
 mod evidence;
 mod fetch;
@@ -19,58 +20,119 @@ mod synthesis;
 mod tui;
 mod visual;
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
+use destination::Destination;
 use model::{AiBackend, BudgetConfig, RunState};
 use std::env;
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn main() -> Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let runs_root = resolve_runs_root();
-
-    if args.is_empty() {
-        return tui::run_interactive_tui(None, &runs_root);
-    }
-
-    match args[0].as_str() {
+    let args = env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|_| anyhow::anyhow!("Expected UTF-8 arguments"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let command = args.first().map_or("tui", String::as_str);
+    let mut rest = args.get(1..).unwrap_or_default();
+    match command {
         "-h" | "--help" | "help" => {
             print_usage();
+            return Ok(());
+        }
+        "run" => return run_cli_mode(rest),
+        "setup" => {
+            let [flag, root, option, prefix] = rest else {
+                anyhow::bail!("setup --xbook-root PATH --vault-prefix PREFIX")
+            };
+            ensure!(
+                flag == "--xbook-root" && option == "--vault-prefix",
+                "setup --xbook-root PATH --vault-prefix PREFIX"
+            );
+            destination::setup(Path::new(root), Path::new(prefix))
+                .with_context(|| format!("Cannot configure {root}"))?;
+            println!("Configured {root}");
+            return Ok(());
+        }
+        _ => (),
+    }
+    let mut flag = None;
+    if let [key, path, tail @ ..] = rest
+        && key == "--xbook-root"
+    {
+        flag = Some(Path::new(path));
+        rest = tail;
+    }
+    ensure!(
+        !rest.iter().any(|a| a == "--xbook-root"),
+        "Expected --xbook-root PATH immediately after the command"
+    );
+    let destination = Destination::resolve(flag)?;
+    let settings = destination.preferences()?;
+    match command {
+        "check-root" => {
+            ensure!(rest.is_empty(), "Unexpected check-root arguments");
+            println!(
+                "XBook {} · prefix {} · profile {}",
+                destination.root.display(),
+                destination.prefix.display(),
+                settings.profile.as_deref().unwrap_or("auto")
+            );
             Ok(())
         }
-        "run" => run_cli_mode(&args[1..], &runs_root),
+        "configure" => {
+            let [key, file] = rest else {
+                anyhow::bail!("configure --settings FILE")
+            };
+            ensure!(key == "--settings", "configure --settings FILE");
+            destination.save(&ai::Settings::read(destination::input(Path::new(file))?)?)?;
+            println!(
+                "Preferences saved in {}/Configuration",
+                destination.root.display()
+            );
+            Ok(())
+        }
         "resume" => {
-            let name = args.get(1).map_or("", String::as_str);
+            let [name] = rest else {
+                anyhow::bail!("Expected a run folder name")
+            };
             supervisor::listen();
-            let mut state = restore(&runs_root, name)?;
+            let mut state = restore(&destination.runs, name)?;
             profile::Options::default().describe(&state);
             tui::identity(&state);
-            pipeline::continue_run(&mut state, &mut tui::progress)?;
+            pipeline::continue_run(&mut state, &destination, &mut tui::progress)?;
             println!("Obsidian note: {}", state.artifact_path("note").display());
             Ok(())
         }
-        "tui" => {
-            let initial = args.get(1).map(|input| {
-                RunState::new(
-                    input,
-                    &runs_root,
-                    ai::detect_default_backend(),
-                    BudgetConfig::default(),
-                )
-            });
-            tui::run_interactive_tui(initial, &runs_root)
-        }
-        other => {
-            // Convenience: `cargo run -- <url>` opens TUI preloaded with that URL
-            let state = RunState::new(
-                other,
-                &runs_root,
-                ai::detect_default_backend(),
-                BudgetConfig::default(),
-            );
-            tui::run_interactive_tui(Some(state), &runs_root)
+        _ => {
+            let initial = if command == "tui" {
+                ensure!(rest.len() <= 1, "Expected one bookmark");
+                rest.first().map(String::as_str)
+            } else {
+                ensure!(
+                    !command.starts_with('-') && rest.is_empty(),
+                    "Unexpected arguments. Use --help"
+                );
+                Some(command)
+            };
+            tui::run_interactive_tui(initial, &destination, settings)
         }
     }
+}
+
+// A resumed image capture must not reinterpret a relative input in a new cwd.
+fn new_run(target: &str, runs: &Path, backend: AiBackend) -> Result<RunState> {
+    let target = target.trim();
+    let absolute;
+    let input = if target.starts_with("https://") || target.starts_with("http://") {
+        target
+    } else {
+        absolute = env::current_dir()?.join(target);
+        absolute.to_str().context("Expected a UTF-8 image path")?
+    };
+    Ok(RunState::new(input, runs, backend, BudgetConfig::default()))
 }
 
 fn restore(root: &Path, name: &str) -> Result<RunState> {
@@ -84,12 +146,14 @@ fn restore(root: &Path, name: &str) -> Result<RunState> {
     supervisor::recovery::restore(&root.join(name))
 }
 
-fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
+fn run_cli_mode(args: &[String]) -> Result<()> {
     if std::io::stdin().is_terminal() {
         supervisor::listen();
     }
     let mut backend = None;
-    let mut settings = ai::Settings::default();
+    let mut settings_file = None;
+    let mut root = None;
+    let mut profile_override = None;
     let mut lesson_goal = None;
     let mut options = profile::Options::default();
     let mut window = evidence::default_window();
@@ -111,9 +175,13 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
                         .ok_or_else(|| anyhow::anyhow!("Choose codex, claude or gemini"))?,
                 )
             }
-            "--settings" => settings = ai::Settings::read(std::fs::File::open(value()?)?)?,
+            "--xbook-root" => {
+                ensure!(root.is_none(), "Supply one --xbook-root");
+                root = Some(Path::new(value()?));
+            }
+            "--settings" => settings_file = Some(Path::new(value()?)),
             "--lesson-goal" => lesson_goal = Some(value()?.clone()),
-            "--profile" => options.profile = profile::parse(value()?)?,
+            "--profile" => profile_override = Some(value()?.as_str()),
             "--goal" => options.goal = value()?.clone(),
             "--analysis-bytes" => window = value()?.parse()?,
             "--max-links" => options.links = Some(value()?.parse()?),
@@ -135,10 +203,20 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
         anyhow::bail!("missing bookmark URL or image path");
     };
 
+    let destination = Destination::resolve(root)?;
+    let mut settings = destination.preferences()?;
+    if let Some(file) = settings_file {
+        settings = ai::Settings::read(destination::input(file)?)?;
+    }
+    options.profile = profile::parse(
+        profile_override
+            .or(settings.profile.as_deref())
+            .unwrap_or("auto"),
+    )?;
     let backend = backend
         .or(settings.default.backend.take())
         .unwrap_or_else(ai::detect_default_backend);
-    let mut state = RunState::new(&target, runs_root, backend, BudgetConfig::default());
+    let mut state = new_run(&target, &destination.runs, backend)?;
     options.apply(&mut state);
     state.settings = settings;
     state.lesson_goal = lesson_goal.unwrap_or_else(|| options.goal.clone());
@@ -167,7 +245,7 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
     tui::identity(&state);
     println!("Run folder · {}\n", state.run_dir.display());
 
-    if let Err(error) = pipeline::run_all_stages(&mut state, &mut tui::progress) {
+    if let Err(error) = pipeline::run_all_stages(&mut state, &destination, &mut tui::progress) {
         tui::identity(&state);
         return Err(error);
     }
@@ -181,20 +259,17 @@ fn run_cli_mode(args: &[String], runs_root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn resolve_runs_root() -> PathBuf {
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    if cwd.join("Cargo.toml").exists() {
-        cwd.join("runs")
-    } else if cwd.join("proto1").join("Cargo.toml").exists() {
-        cwd.join("proto1").join("runs")
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runs")
-    }
-}
-
 fn print_usage() {
     println!(
         r#"XBook · Bookmark to Obsidian with Ego Lite
+
+SETUP (existing XBook folder, once per machine):
+  cargo run -- setup --xbook-root <ABSOLUTE_PATH> --vault-prefix <RELATIVE_PATH>
+  cargo run -- check-root [--xbook-root <PATH>]
+  cargo run -- configure --settings <JSON_FILE>  Replace stored preferences
+Use a physical path ending in the prefix, e.g. Shared/XBook. Keep credentials out.
+--xbook-root overrides XBOOK_ROOT, then the saved pointer. Only the pinned root is allowed.
+Use an existing private XBOOK_CONFIG_DIR or let setup create $HOME/.xbook.
 
 USAGE:
   ./proto1/note                                Paste a bookmark interactively
@@ -209,6 +284,7 @@ Profile ceilings (links / comments / frame candidates / vision images)
   Quick 3/10/8/4     Deep 8/30/40/20     Comprehensive 8/30/100/40
 Frames are a sample. Research stops at depth 1 in Quick or 2 otherwise. Failed pages count.
 OPTIONS:
+  --xbook-root <PATH>               Check the configured root for this invocation
   --control                         Read control lines from piped stdin
   --backend <claude|codex>          Local AI CLI backend (default: auto-detected)
   --settings <JSON_FILE>            Read default, roles and learning preferences
@@ -216,7 +292,7 @@ OPTIONS:
                                     Claude supports text. Gemini is blocked without tool isolation
                                     Offline example in proto1/tests/roles.test.mjs
   --lesson-goal <TEXT>              Override preferences only for writing this lesson
-  --profile <NAME>                  quick, deep, comprehensive or auto (default)
+  --profile <NAME>                  quick, deep, comprehensive or auto (stored default)
   --goal <TEXT>                     Guide auto selection and set the one-run lesson goal
                                     Uncertain sources default to Deep
   --analysis-bytes <N>              Evidence window including reserves (24576–65536, default 32768)

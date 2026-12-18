@@ -1,3 +1,4 @@
+import { setupRoot, localConfig } from "./root-fixture.mjs";
 import { modelScript } from "./codex-fixture.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -25,7 +26,7 @@ function replay(
   if (process.env.KEEP_VISUALS) t.diagnostic(cwd);
   else t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const write = (name, data) => writeFileSync(join(cwd, name), data);
-  write("Cargo.toml", "");
+  setupRoot(cwd);
   write("responses.json", JSON.stringify(responses));
   for (const [name, data] of Object.entries(files)) write(name, data);
   const FRAME_PLAN = JSON.stringify({
@@ -65,6 +66,7 @@ function replay(
       timeout: 60000,
       stdio: "pipe",
       env: {
+        ...localConfig(cwd),
         PATH: cwd,
         NODE: process.execPath,
         TESTS: import.meta.dirname,

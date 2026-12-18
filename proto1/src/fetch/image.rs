@@ -17,8 +17,8 @@ pub struct OcrResult {
 pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
     fs::create_dir_all(&state.assets_dir)?;
 
-    let dest: PathBuf = if state.input.starts_with("http://") || state.input.starts_with("https://")
-    {
+    let remote = state.input.starts_with("http://") || state.input.starts_with("https://");
+    let dest: PathBuf = if remote {
         let ext = guess_ext(&state.input);
         let target = state.assets_dir.join(format!("input_image.{}", ext));
         let bytes = state.jobs.image(&state.input, &target)?;
@@ -34,22 +34,22 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
         target
     } else {
         let src = Path::new(&state.input);
-        if !src.is_file() {
-            anyhow::bail!("local image file does not exist: {}", state.input);
-        }
-        let reader = image::ImageReader::open(src)?.with_guessed_format()?;
+        let mut file = crate::destination::input(src)?;
+        let reader =
+            image::ImageReader::new(std::io::BufReader::new(&mut file)).with_guessed_format()?;
         let ext = reader
             .format()
             .context("Expected a supported image file")?
             .extensions_str()[0];
         reader.into_dimensions().context("Unreadable image")?;
         let target = state.assets_dir.join(format!("input_image.{}", ext));
-        fs::copy(src, &target)?;
+        std::io::Seek::rewind(&mut file)?;
+        std::io::copy(&mut file, &mut fs::File::create_new(&target)?)?;
         log_debug(
             state,
             "Stage 1: Ingest",
             "Copied local image input",
-            format!("Copied `{}` -> `assets/input_image.{}`", state.input, ext),
+            format!("Copied to `assets/input_image.{ext}`"),
         );
         target
     };
@@ -68,7 +68,8 @@ pub fn ingest_image(state: &mut RunState) -> Result<PathBuf> {
 
     let mut meta_md = String::new();
     meta_md.push_str(&format!("# Metadata — `{}`\n\n", state.link_id));
-    meta_md.push_str(&format!("- **Source:** `{}`\n", state.input));
+    let source = if remote { &state.input } else { "Local image" };
+    meta_md.push_str(&format!("- **Source:** `{source}`\n"));
     meta_md.push_str(&format!(
         "- **Captured At:** {}\n",
         chrono::Utc::now().format("%Y-%m-%d")

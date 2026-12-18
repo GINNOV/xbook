@@ -50,11 +50,27 @@ pub fn progress(state: &RunState) {
     }
 }
 
-pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Result<()> {
+pub fn run_interactive_tui(
+    initial: Option<&str>,
+    destination: &crate::Destination,
+    mut settings: crate::ai::Settings,
+) -> Result<()> {
+    let runs_root = &destination.runs;
     crate::supervisor::listen();
-    let mut default_backend = crate::ai::detect_default_backend();
-    let mut options = crate::profile::Options::default();
+    let mut default_backend = settings
+        .default
+        .backend
+        .take()
+        .unwrap_or_else(crate::ai::detect_default_backend);
+    let mut state = initial
+        .map(|input| crate::new_run(&expand_tilde(input), runs_root, default_backend))
+        .transpose()?;
+    let mut options = crate::profile::Options {
+        profile: crate::profile::parse(settings.profile.as_deref().unwrap_or("auto"))?,
+        ..Default::default()
+    };
     if let Some(st) = &mut state {
+        st.settings = settings.clone();
         options.apply(st);
     }
 
@@ -91,15 +107,11 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
             _ => String::new(),
         };
         if !input.is_empty() {
-            let mut next = RunState::new(
-                &expand_tilde(&input),
-                runs_root,
-                default_backend,
-                Default::default(),
-            );
+            let mut next = crate::new_run(&expand_tilde(&input), runs_root, default_backend)?;
             if state.is_some() {
                 options.goal.clear();
             }
+            next.settings = settings.clone();
             next.lesson_goal = options.goal.clone();
             options.apply(&mut next);
             state = Some(next);
@@ -203,8 +215,11 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                             options.links = Some(saved.budget.max_links);
                             options.comments = Some(saved.budget.max_comments);
                             options.frames = Some(saved.budget.max_frames);
-                            if let Err(e) = crate::pipeline::continue_run(&mut saved, &mut progress)
-                            {
+                            if let Err(e) = crate::pipeline::continue_run(
+                                &mut saved,
+                                destination,
+                                &mut progress,
+                            ) {
                                 saved.last_message = e.to_string();
                             }
                             state = Some(saved);
@@ -214,7 +229,7 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
                         }
                     }
                 } else if let Some(st) = &mut state
-                    && let Err(e) = crate::pipeline::resume(st, &mut progress)
+                    && let Err(e) = crate::pipeline::resume(st, destination, &mut progress)
                 {
                     st.last_message = e.to_string();
                 }
@@ -222,9 +237,14 @@ pub fn run_interactive_tui(mut state: Option<RunState>, runs_root: &Path) -> Res
             "r" | "resume" | "1" | "2" | "3" | "4" | "5" | "6" => {
                 if let Some(st) = &mut state {
                     let result = match cmd {
-                        "resume" => crate::pipeline::resume(st, &mut progress),
-                        "r" => run_all_stages(st, &mut progress),
-                        _ => run_stage(st, StageId::ALL[cmd.parse::<usize>()? - 1], &mut progress),
+                        "resume" => crate::pipeline::resume(st, destination, &mut progress),
+                        "r" => run_all_stages(st, destination, &mut progress),
+                        _ => run_stage(
+                            st,
+                            StageId::ALL[cmd.parse::<usize>()? - 1],
+                            destination,
+                            &mut progress,
+                        ),
                     };
                     if let Err(e) = result {
                         st.last_message = e.to_string();

@@ -15,6 +15,8 @@ pub enum Role {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub default: Route,
     pub roles: BTreeMap<Role, Route>,
     pub learning: Learning,
@@ -54,6 +56,9 @@ impl Default for Learning {
 impl Settings {
     pub fn read(store: impl std::io::Read) -> Result<Self> {
         let settings: Self = serde_json::from_reader(store)?;
+        if let Some(name) = &settings.profile {
+            crate::profile::parse(name)?;
+        }
         for route in settings.roles.values().chain([&settings.default]) {
             if let Some(model) = &route.model {
                 ensure!(
