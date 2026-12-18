@@ -1,6 +1,6 @@
 // Input material and independent outcome checks. Only the material reaches the
 // browser. Neither the planner nor the writer receives the answer key.
-export const revision = "evidence-3";
+export const revision = "sampling-4";
 export const profile = {
   name: "offline",
   maxFrames: 5,

@@ -209,7 +209,7 @@ pub struct VisualAsset {
     /// Origin: "youtube_frame" | "x_media" | "input_image" | "linked_resource"
     pub origin: String,
     /// Timestamp in seconds if extracted from a video
-    pub timestamp_sec: Option<u64>,
+    pub timestamp_sec: Option<f64>,
     /// Strictly grounded visual description
     pub description: String,
     /// Why this visual earns a spot in the note

@@ -252,7 +252,7 @@ pub fn extract_youtube_frame(
     seconds: u64,
     path: &Path,
     reserved: Duration,
-) -> Result<FrameStatus> {
+) -> Result<(FrameStatus, Option<f64>)> {
     let id = video_id(state)?;
     let url = format!("https://www.youtube.com/watch?v={id}");
     let start = Instant::now();
@@ -271,7 +271,10 @@ pub fn extract_youtube_frame(
     anyhow::ensure!(spent <= reserved, "Invalid recovery duration");
     if matches!(frame.status, FrameStatus::Captured) {
         let actual = frame.actual.context("Missing frame time")?;
-        anyhow::ensure!((actual - seconds as f64).abs() <= 0.5, "Wrong frame time");
+        anyhow::ensure!(
+            actual >= 0.0 && (actual - seconds as f64).abs() <= 0.5,
+            "Wrong frame time"
+        );
         state.jobs.gate()?;
         fs::copy(exchange.media(), path)?;
     }
@@ -287,5 +290,5 @@ pub fn extract_youtube_frame(
             frame.status, frame.wait_ms
         ),
     );
-    Ok(frame.status)
+    Ok((frame.status, frame.actual))
 }

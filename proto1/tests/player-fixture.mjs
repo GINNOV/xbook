@@ -107,7 +107,7 @@ export function installPlayer(window, action, source, log, timing) {
     videoHeight: { value: 9 },
     paused: { get: () => paused },
     currentTime: {
-      get: () => (mode === "stale" ? time + 0.6 : time),
+      get: () => (mode === "stale" ? time + 0.6 : time + (source?.offset ?? 0)),
       set(seconds) {
         time = seconds;
         log("seek " + seconds);

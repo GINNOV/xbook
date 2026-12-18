@@ -64,21 +64,31 @@ function segment(seconds, text) {
 }
 
 function transcript() {
-  if (process.env.PLAYER) return segment(0, "Demo");
   if (source?.rows)
     return source.rows
       .map(({ seconds, text }) => segment(seconds, text))
       .join("");
+  // Fixed recovery controls also need real caption rows at the pinned times.
+  const pinned = process.env.FRAME_PLAN
+    ? JSON.parse(process.env.FRAME_PLAN).frames.map((f) => f.timestamp_sec)
+    : JSON.parse(process.env.REPLAY || "[]");
+  if (process.env.PLAYER)
+    return pinned.map((s) => segment(s, "Chapter demo")).join("");
   const count = 581;
+  const chapters = new Map(
+    pinned.map((s) => [Math.round((s * count) / duration), s]),
+  );
   // Include the Markdown heading, paragraph separators and final newline.
   const rowChars = 63_266 - "# Transcript\n\n".length - 2 * (count - 1) - 1;
   return Array.from({ length: count }, (_, i) => {
-    const seconds = Math.floor((i * duration) / count);
+    const seconds = chapters.get(i) ?? Math.floor((i * duration) / count);
     const width = Math.floor(rowChars / count) + Number(i < rowChars % count);
     const text = (
-      i === 0 && source?.exercise
-        ? source.exercise
-        : `Git lesson ${i + 1}. Create a branch, stage the changes, commit and inspect the history.`
+      chapters.has(i)
+        ? (seconds === pinned[0] ? "" : "Topic: ") + "Screen: Git demonstration"
+        : i === 0 && source?.exercise
+          ? source.exercise
+          : `Git lesson ${i + 1}. Create a branch, stage the changes, commit and inspect the history.`
     ).padEnd(width - "[00:00:00] ".length, ".");
     return segment(seconds, text);
   }).join("");

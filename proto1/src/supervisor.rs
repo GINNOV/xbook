@@ -319,6 +319,16 @@ impl Supervisor {
         self.execute(cmd, String::new(), Duration::from_secs(90), None)
     }
 
+    pub fn ledger(&self) -> &Ledger {
+        &self.progress().ledger
+    }
+
+    pub fn charge(&mut self, item: crate::budget::Research<'_>) -> Result<()> {
+        self.gate()?;
+        let now = self.now();
+        budget(self.progress.as_mut().unwrap().ledger.charge(now, item))
+    }
+
     pub fn model(&mut self, cmd: &mut Command, input: String, images: usize) -> Result<Output> {
         self.gate()?;
         let now = self.now();

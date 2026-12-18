@@ -72,24 +72,13 @@ function respond() {
     }));
     return { pursue, skip: [], reasoning_summary: "Read linked documentation" };
   }
-  if (prompt.includes("selecting key video frames")) {
-    const times = process.env.REPLAY
-      ? JSON.parse(process.env.REPLAY)
-      : [...prompt.matchAll(/^\[([\d:]+)\] Screen:/gm)].map(([, clock]) =>
-          clock
-            .split(":")
-            .reduce((seconds, part) => seconds * 60 + Number(part), 0),
-        );
-    return {
-      frames: times.map((timestamp_sec) => ({
-        timestamp_sec,
-        reason: "Screen",
-      })),
-    };
-  }
+  // Even the fixed Git control must resolve its supplied caption cues.
+  if (prompt.includes("selecting key video frames")) return { frames: [] };
   if (prompt.includes("Inspect this real video frame")) {
     const text = observation();
-    return { keep: text !== "Talking head", description: "«" + text + "»" };
+    if (text === "No answer") return { keep: true };
+    if (text === "Repeat") return { keep: true, redundant: true, answer: text };
+    return { keep: text !== "Talking head", answer: "«" + text + "»" };
   }
   if (prompt.includes("Check the entire note")) return "VERDICT: PASS";
   if (prompt.includes("# COLLECTED SOURCE FILES"))

@@ -208,6 +208,14 @@ impl Ledger {
     pub fn incomplete(&self) -> bool {
         self.incomplete
     }
+    pub fn candidates_used(&self) -> u32 {
+        self.research.candidates
+    }
+
+    pub fn kept(&self, topic: &str) -> u32 {
+        self.research.kept.get(topic).copied().unwrap_or_default()
+    }
+
     pub fn active(&self) -> Duration {
         self.active
     }

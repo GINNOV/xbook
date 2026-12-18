@@ -101,7 +101,7 @@ test("dense terminal retains one changed digit and rejects unusable or repeated 
   const changed = await terminal(8).jpeg({ quality: 90 }).toBuffer();
   const frame = (n) => ({
     keep: true,
-    description: "Terminal",
+    answer: "Terminal",
     cleaned_text: command(n),
   });
   const result = replay(t, {

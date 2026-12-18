@@ -97,7 +97,7 @@ if (tool === "tesseract") {
           channel: "Fixture",
           duration: 60,
           description: "Synthetic evidence",
-          transcript: ["[0:01] Fixture"],
+          transcript: ["[0:20] Fixture"],
           comments: [],
         },
       });
