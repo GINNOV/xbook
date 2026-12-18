@@ -37,7 +37,7 @@ case "$prompt" in
   *"selecting key video frames"*)
     echo "$FRAME_PLAN" ;;
   *"Inspect this real video frame"*)
-    echo '{"keep":true,"description":"Synthetic frame"}' ;;
+    echo '{"keep":true,"answer":"Synthetic frame"}' ;;
   *"disciplined research planner"*)
     if [ -n "$LINK_PLAN" ]; then
       echo "$LINK_PLAN"

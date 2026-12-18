@@ -33,6 +33,16 @@ pub struct Candidates {
     seen: Vec<(ContentHash, RgbImage)>,
 }
 
+#[derive(Debug)]
+pub struct Duplicate(&'static str);
+
+impl std::fmt::Display for Duplicate {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Duplicate {}
+
 fn delta(a: &Rgb<u8>, b: &Rgb<u8>) -> u8 {
     a[0].abs_diff(b[0])
         .max(a[1].abs_diff(b[1]))
@@ -91,7 +101,7 @@ impl Candidates {
         let sha256 = ContentHash::of(bytes);
         ensure!(
             !self.seen.iter().any(|(hash, _)| hash == &sha256),
-            "exact duplicate"
+            Duplicate("exact duplicate")
         );
         let decoded = image::load_from_memory(bytes).context("corrupt image")?;
         let image = if decoded.color().has_alpha() {
@@ -111,7 +121,7 @@ impl Candidates {
         let sample = imageops::thumbnail(&image, width.div_ceil(scale), height.div_ceil(scale));
         ensure!(
             !self.seen.iter().any(|(_, prev)| near(prev, &sample)),
-            "near duplicate"
+            Duplicate("near duplicate")
         );
         self.seen.push((sha256.clone(), sample));
         Ok((

@@ -1,7 +1,7 @@
 //! An outline indexes the captured originals. The model may select exact
 //! phrases, but never supplies identity, file offsets or timestamps.
 pub mod comments;
-mod partition;
+pub(crate) mod partition;
 mod projection;
 #[cfg(test)]
 mod tests;

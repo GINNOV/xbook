@@ -24,7 +24,7 @@ if (process.argv[2] === "codex") {
       }),
     );
   } else if (script.includes("Inspect this real video frame")) {
-    console.log('{"keep":true,"description":"Git demo"}');
+    console.log('{"keep":true,"answer":"Git demo"}');
   } else if (script.includes("Check the entire note")) {
     console.log("VERDICT: PASS");
   } else {
@@ -62,7 +62,7 @@ if (process.argv[2] === "codex") {
         duration: 60,
         description:
           "0:00 Setup\n0:12 Branches\nhttps://docs.example.org/guide",
-        transcript: ["[0:01] Create a branch"],
+        transcript: ["[0:20] Create a branch", "[0:40] Chapter history"],
         comments: [],
       },
     });

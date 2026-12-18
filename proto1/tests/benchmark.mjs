@@ -54,7 +54,7 @@ async function materialize(cwd, fixture) {
     }
   }
   for (const [i, row] of source.rows?.entries() ?? []) {
-    row.seconds = Math.floor(((i + 1) * 4110) / (source.rows.length + 1));
+    row.seconds ??= Math.floor(((i + 1) * 4110) / (source.rows.length + 1));
     if (row.image)
       await create(row.seconds + ".jpg", row.image, images[row.image]);
   }
@@ -73,7 +73,9 @@ async function capture(cwd, source, input) {
       "--analysis-bytes",
       String(source.analysisBytes ?? profile.analysisBytes),
       "--max-frames",
-      String(profile.maxFrames),
+      String(source.maxFrames ?? profile.maxFrames),
+      "--profile",
+      source.profile ?? "auto",
       "--max-links",
       String(profile.maxLinks),
       "--max-comments",
@@ -205,6 +207,7 @@ async function measure(fixture, cwd, omitLinked) {
   }
   const bundle = read("bundle");
   fixture.inspect?.({
+    jobs: JSON.parse(JSON.parse(read(join(dir, ".jobs.json")))[1]),
     outline,
     bundle,
     readArtifact: (suffix) => read(join(dir, id + "_" + suffix + ".md")),

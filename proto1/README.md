@@ -48,6 +48,40 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Check question-driven video sampling (issue #94)
+
+Use stable Rust and Node 24 or newer. Install dependencies with
+`npm ci --ignore-scripts` at the repository root. From `proto1/`, run
+
+```sh
+git rev-parse HEAD
+node --test tests/sampling.test.mjs
+```
+
+The SHA pins the CLI and the `sampling-4` fixtures. The tests print decisions
+from `_visuals.md` and actual ledger counts before deleting the synthetic runs.
+The browser, OCR and model are local stand-ins.
+
+1. With one candidate, the long recording skips the welcome panel and asks
+   about the final setting beyond character 100,000. No planner supplies a
+   time. Check the recovery dialog at target 4101s and actual 4101.25s.
+2. With two slots for five chapters, look for 3800s and 10s and three skipped
+   questions. In the comment timeline case, look for alternating attempts at
+   10, 60, 20, 70, 30 and 80 seconds. Two duplicate setup frames stop that
+   topic. Only the result at 80s survives. Six captures cost four vision calls.
+3. Check that Quick, Deep and Comprehensive retain at most 1, 2 and 4 answers
+   per topic. Quick stops after four vision images even with eight candidate
+   slots. A zero cap lists the skipped question without seeking.
+
+The sampler uses transcript topics split by observed transitions and chapter
+cues, including validated comment timelines. It uses caption times only.
+Direct demonstrations outrank commands and optional planner suggestions.
+When slots are scarce, the first pass reserves a final-third sample if available
+and spreads the other picks across the timeline. Alternatives stop once their
+question is answered. Recovery retries count as attempts on one candidate.
+A thumbnail identifies the source only. Samples cannot establish what happened
+between frames.
+
 ### Replay the visual checks (issue #93)
 
 Use stable Rust, Node 24 or newer and Arial or DejaVu Sans Bold. Run
@@ -277,7 +311,7 @@ node --test --test-name-pattern='Git replay|frame recovery' tests/workflow.test.
 node --test tests/controller.test.mjs
 ```
 
-The test builds the local CLI and runs its Ego Lite script against a synthetic 1:08:30 player. It checks 581 segments and 63,266 characters in the saved transcript Markdown, 30 comments and three linked pages. A stub planner supplies 06:48, 08:22, 11:21, 14:54 and 54:34 with a five-frame budget. This isolates capture from timestamp discovery. Each case prints ordered events in seconds and retained filenames before removing its temporary directory. Existing runs are untouched.
+The test builds the local CLI and runs its Ego Lite script against a synthetic 1:08:30 player. It checks 581 segments and 63,266 characters in the saved transcript Markdown, 30 comments and three linked pages. Fixed synthetic captions mark 06:48, 08:22, 11:21, 14:54 and 54:34 with a five-frame budget. This isolates capture from timestamp discovery. Each case prints ordered events in seconds and retained filenames before removing its temporary directory. Existing runs are untouched.
 
 - **Second seek unavailable** — Deep tries 502 three times. The visuals report records the gap at 08:22. Expect unchanged image bytes at 408, 681, 894 and 3274 seconds. The original `fb38057` trace stays in `baseline` for comparison. That run stopped after 502 and kept only `frame_01_408s.jpg`. The injected stall does not identify the historical cause.
 - **Healthy player** — All five seeks succeed on their first attempt.
@@ -334,12 +368,12 @@ node tests/compare.mjs target/before.json target/missing.json
 Expect a nonzero benchmark exit and `missing:linked` under `long-sources`,
 with the Git control unchanged. No source or saved personal note is edited.
 
-With `evidence-3`, the transcript key, recovery screen, linked key and restart step
+With `sampling-4`, the transcript key, recovery screen, linked key and restart step
 are required. The first page now places its key beyond 24,000 characters.
 The only allowed miss is the depth-two install instruction. The measured
 call ceilings include section analysis. Small captures add one batch.
 The constrained long case uses 27 analysis calls plus link planning,
-frame planning, one inspection, writing and review. It uses about 49,100
+one inspection, writing and review. It uses about 49,600
 estimated tokens overall. The profile ledger still reserves the full output
 allowance on every call, so smaller windows can exhaust it sooner.
 
@@ -356,7 +390,7 @@ node --test tests/evidence.test.mjs
 ```
 
 1. The first test uses `--analysis-bytes 24576`. Check the printed
-   `evidence-3` objectives for `Recovery key amber-73` and `Override key indigo-42`.
+   `sampling-4` objectives for `Recovery key amber-73` and `Override key indigo-42`.
    It checks each original range against the captured bytes and requires
    the final screen without a replay timestamp. The 30-comment limit is explicit.
 2. The second removes the captions, closes a section on a linked page and
