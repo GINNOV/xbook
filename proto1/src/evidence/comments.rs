@@ -268,7 +268,7 @@ impl Report {
             })
     }
 
-    pub(super) fn guidance(&self) -> String {
+    pub(crate) fn guidance(&self) -> String {
         let mut out = format!(
             "Comments {:?}. Corrections are questions to verify. Never infer parentage or treat replies or quotes as verified.\n",
             self.status

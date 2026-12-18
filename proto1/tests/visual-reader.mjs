@@ -1,3 +1,4 @@
+import { section } from "./draft-model.mjs";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { createHash } from "node:crypto";
@@ -27,12 +28,13 @@ if (ocr) {
   console.log(process.env.FRAME_PLAN);
 } else if (prompt.includes("Check the entire note")) {
   console.log("VERDICT: PASS");
-} else if (prompt.includes("# COLLECTED SOURCE FILES")) {
+} else if (prompt.includes("Draft ONE")) {
   writeFileSync("writer", prompt);
   const items = [
     ...prompt.matchAll(/^## Visual #\d+: `([^`]+)`|^  (\d+\. .+)/gm),
   ];
-  console.log("---\ntitle: Fixture\n---\n# Fixture\n> [!summary]\n## Steps");
+  let prose = "---\ntitle: Fixture\n---\n# Fixture\n> [!summary]\n## Steps";
   for (const [, file, step] of items)
-    console.log(file ? "![[" + file + "]]" : step);
+    prose += "\n" + (file ? "![[" + file + "]]" : step);
+  console.log(JSON.stringify(section(prompt, prose)));
 } else throw Error("Unexpected request");

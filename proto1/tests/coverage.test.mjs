@@ -209,11 +209,16 @@ test("missing interval, unanalysed bytes and locally rejected pixels", async (t)
         rows: [
           { seconds: 1, text: "«An unassessed opening»" },
           { seconds: 60, text: "" },
-          { seconds: 300, text: "Screen: conflict result", image: "blank" },
+          {
+            seconds: 300,
+            text: "Screen: conflict result «Conflict demo»",
+            image: "blank",
+          },
         ],
       },
       images: { blank: " " },
-      required: {},
+      required: { topic: "Conflict demo" },
+      forbidden: ["An unassessed opening"],
       calls: 6,
       tokenLimit: 6000,
     },

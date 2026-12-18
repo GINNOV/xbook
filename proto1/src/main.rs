@@ -6,6 +6,7 @@ mod budget;
 mod checkpoint;
 mod coverage;
 mod debug_log;
+mod drafting;
 mod evidence;
 mod fetch;
 mod model;

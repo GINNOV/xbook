@@ -1,3 +1,4 @@
+import { section } from "./draft-model.mjs";
 // Synthetic process boundary. The harness supplies a private audit destination.
 import {
   appendFileSync,
@@ -54,6 +55,7 @@ if (tool === "claude") {
     answer += prompt.includes("beginner walkthrough")
       ? "Beginner lesson"
       : "Standard lesson";
+    answer = JSON.stringify(section(prompt, answer));
   }
   console.log("PRIVATE PROVIDER LOG");
   console.log(JSON.stringify({ type: "turn.completed", usage }));

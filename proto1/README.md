@@ -49,6 +49,46 @@ XBook checks the note's URLs and embeds against the run and asks the selected mo
 
 From `proto1/`, run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Run `node --test tests/workflow.test.mjs` after installing the repository's npm dependencies. These workflow checks use synthetic browser pages and CLI stand-ins with no account or provider calls.
 
+### Check section drafting (issue #98)
+
+Use stable Rust and Node 24 or newer. Run `npm ci --ignore-scripts` at
+the repository root. From `proto1/` run
+
+```sh
+git rev-parse HEAD
+KEEP_DRAFTS=1 node --test tests/drafting.test.mjs
+node tests/benchmark.mjs > target/sections.json
+```
+
+The Git revision pins both the CLI and the `lesson-1` fixtures. They use
+synthetic pages and model stand-ins. The first command after the revision
+prints sample lessons and request sizes. With `KEEP_DRAFTS=1` it also
+prints retained draft paths. Omit the variable to delete the samples
+automatically. No Git command in a lesson is executed.
+
+1. Read the three Git sections. The first defines the staging area before
+   the named-file example. Look for `git add hello.txt`, the staged result
+   in `git status`, and the reason a local commit still needs a push.
+   Compare the two runs with and without the sharing goal.
+2. Compare the one-line Friday announcement with the English walkthrough.
+   Check the Italian labels `Salva modifiche` and `Salvato` and exact code
+   `print('caffè')`. The announcement needs no procedure.
+3. In the dense case, compare the numbered originals in `requests` at the
+   fixture root with the section citations in `<link_id>_draft.json`.
+   Every writing call fits the 24,576-byte window including its output
+   allowance. Both dated port settings survive in the last section.
+   The permanent `research-5` suite separately checks late transcript
+   and page facts and admitted images.
+
+The draft stores the shared example, setup, glossary, section prerequisites,
+expected results and unchecked claims. Citation ranges are byte offsets in
+the original files. The hash identifies the owning segment or image.
+Writing uses selected originals and verified image observations. Oversized
+sections split at selection boundaries. A single literal that cannot fit,
+missing references or inconsistent setup stop drafting. The existing note
+check still uses a limited evidence preview. These fixtures test drafting
+and continuity, leaving independent review and final assembly to later work.
+
 ### Review a disposable lesson (issue #99)
 
 Use stable Rust with Cargo from `proto1/`. The `review-1` fixture and review

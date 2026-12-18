@@ -47,6 +47,7 @@ fn files(state: &RunState) -> Result<Files> {
             if dir == &state.run_dir
                 && ((path.extension().is_none_or(|e| e != "md")
                     && path != state.artifact_path("outline")
+                    && path != state.artifact_path("draft").with_extension("json")
                     && path != state.artifact_path("coverage").with_extension("json"))
                     || path == state.artifact_path("debug"))
             {

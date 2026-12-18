@@ -46,7 +46,7 @@ case "$prompt" in
   *"Check the entire note"*)
     echo "VERDICT: $REVIEW" ;;
   *"Obsidian note"*)
-    printf '%s\n' '---' 'title: Example' '---' '# Test' '> [!summary]' '> - Example' '## Source' "$EXTRA" ;;
+    printf '%s' "$prompt" | node "$WRITER" ;;
   *) exit 1 ;;
 esac
 `;
@@ -59,6 +59,7 @@ esac
       writeFileSync(
         join(cwd, "codex"),
         codexFixture(model, {
+          WRITER: join(import.meta.dirname, "draft-model.mjs"),
           ANALYST: join(import.meta.dirname, "evidence-model.mjs"),
           REVIEW: "PASS",
           ...env,

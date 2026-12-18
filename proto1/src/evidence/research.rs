@@ -224,6 +224,18 @@ impl Outline {
     // citations in the note and in the evidence supplied to the reviewer.
     pub fn additions(&self, file: &str, limit: usize) -> Result<String> {
         let mut out = String::new();
+        for (_, _, line) in self.research_lines(file)? {
+            if out.len() + line.len() > limit {
+                out.push_str("Gap: other selections omitted for context.\n");
+                break;
+            }
+            out.push_str(&line);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn research_lines(&self, file: &str) -> Result<Vec<(&Segment, &Original, String)>> {
+        let mut out = vec![];
         for v in &self.research {
             let Some(url) = &v.resolved_url else { continue };
             for c in &v.evidence {
@@ -253,11 +265,7 @@ impl Outline {
                     .map(|d| format!(" on {d}"))
                     .unwrap_or_default();
                 writeln!(line, "  - {label}{date} · {}", literal(quote))?;
-                if out.len() + line.len() > limit {
-                    out.push_str("Gap: other selections omitted for context.\n");
-                    return Ok(out);
-                }
-                out.push_str(&line);
+                out.push((owner, &c.evidence, line));
             }
         }
         Ok(out)
