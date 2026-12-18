@@ -63,6 +63,17 @@ pub fn continue_run(
     drive(state, &StageId::ALL, true, destination, progress)
 }
 
+pub fn initialize(state: &mut RunState, destination: &crate::Destination) -> Result<()> {
+    destination.check()?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&state.run_dir)?;
+    fs::create_dir(&state.assets_dir)?;
+    state.jobs = Supervisor::open(&state.run_dir, None, state.budget.profile)?;
+    Ok(())
+}
+
 fn drive(
     state: &mut RunState,
     stages: &[StageId],
@@ -87,13 +98,7 @@ fn drive(
             next.extra_urls = state.extra_urls.clone();
             *state = next;
         }
-        destination.check()?;
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&state.run_dir)?;
-        fs::create_dir(&state.assets_dir)?;
-        state.jobs = Supervisor::open(&state.run_dir, None, state.budget.profile)?;
+        initialize(state, destination)?;
         recovery::checkpoint(state)?;
     } else if !resume {
         ensure!(
@@ -245,6 +250,7 @@ fn stage_ingest(state: &mut RunState) -> Result<StageStatus> {
             StageStatus::Done(format!("loaded {}", name))
         }
     };
+    state.captured_at = Some(chrono::Utc::now());
     if !state.extra_notes.is_empty() {
         use std::io::Write;
         let mut file = fs::OpenOptions::new()
@@ -479,6 +485,23 @@ fn stage_plan_links(state: &mut RunState) -> Result<StageStatus> {
         }
     }
 
+    let mut refresh = std::mem::take(&mut state.refresh_links);
+    for link in &refresh {
+        if state.budget.max_links > 0
+            && !eligible.iter().any(|c| c.url == link.url)
+            && crate::fetch::ego::public_url(&link.url)
+            && is_noise_url(&link.url).is_none()
+        {
+            eligible.insert(
+                0,
+                CandidateUrl {
+                    url: link.url.clone(),
+                    source_tag: "Earlier research".into(),
+                    context: link.what_to_extract.clone(),
+                },
+            );
+        }
+    }
     if eligible.is_empty() {
         state.link_plan = LinkPlan {
             pursue: Vec::new(),
@@ -572,6 +595,8 @@ Return ONLY valid JSON:
     // Enforce hard budget & whitelist against eligible candidates (prevent LLM-invented URLs!)
     let mut allowed_set: HashSet<String> =
         eligible.iter().take(25).map(|c| c.url.clone()).collect();
+    refresh.append(&mut plan.pursue);
+    plan.pursue = refresh;
     plan.pursue.retain_mut(|p| {
         p.historical = p.historical.take().filter(|old| outline.historical(old));
         !p.what_to_extract.trim().is_empty()

@@ -66,11 +66,12 @@ async function materialize(cwd, fixture) {
   return labels;
 }
 
-async function capture(cwd, source, input) {
+async function capture(cwd, source, input, ...options) {
   const child = spawn(
     binary,
     [
       "run",
+      ...options,
       "--backend",
       "codex",
       "--analysis-bytes",
@@ -240,7 +241,7 @@ async function measure(fixture, cwd, omitLinked) {
   if (fixture.checkEdits) {
     const edited = note + "\nPersonal annotation\n";
     writeFileSync(join(cwd, noteFile), edited);
-    await capture(cwd, source, input);
+    await capture(cwd, source, input, "--repeat", "refresh");
     editsIntact =
       read(noteFile) === edited &&
       existsSync(join(cwd, "runs", id + "-2", id + "_note.md"));

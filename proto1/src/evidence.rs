@@ -4,6 +4,7 @@ pub mod comments;
 pub(crate) mod partition;
 mod projection;
 pub mod research;
+mod retry;
 pub mod selections;
 #[cfg(test)]
 mod tests;
@@ -228,8 +229,20 @@ impl Outline {
         if batch.owned.is_empty() {
             return Ok(());
         }
-        let first = self.segments.len() - batch.owned.len();
-        let answers = ask(&batch.prompt, &self.segments[first..]).and_then(|raw| {
+        self.analyse_from(self.segments.len() - batch.owned.len(), batch, ask)
+    }
+
+    fn analyse_from(
+        &mut self,
+        first: usize,
+        batch: &mut Batch<'_>,
+        ask: &mut impl FnMut(&str, &[Segment]) -> Result<String>,
+    ) -> Result<()> {
+        let answers = ask(
+            &batch.prompt,
+            &self.segments[first..first + batch.owned.len()],
+        )
+        .and_then(|raw| {
             ensure!(raw.len() <= OUTPUT, "Oversized analysis");
             Ok(serde_json::from_str::<Vec<Answer>>(&raw)?)
         });

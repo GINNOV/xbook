@@ -177,7 +177,11 @@ impl Outline {
             }
             let image = EvidenceRecord::new(
                 Capture {
-                    run_id: state.jobs.progress().run,
+                    run_id: state
+                        .reuse
+                        .as_ref()
+                        .and_then(|r| r.images.get(&v.rel_path).copied())
+                        .unwrap_or(state.jobs.progress().run),
                     source_id: source_id(state)?,
                     kind: if v.timestamp_sec.is_some() {
                         EvidenceKind::Frame

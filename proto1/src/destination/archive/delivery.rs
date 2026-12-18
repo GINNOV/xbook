@@ -30,7 +30,7 @@ struct Plan {
     data: Vec<u8>,
 }
 
-fn revision(bytes: &[u8]) -> Option<RevisionId> {
+pub(super) fn revision(bytes: &[u8]) -> Option<RevisionId> {
     #[derive(Deserialize)]
     struct Identity {
         revision: RevisionId,
@@ -192,7 +192,15 @@ pub(super) fn publish(
     }
 
     let digest = ContentHash::of(&serde_json::to_vec(archive)?);
-    let plan = index.plan(archive, generated, lesson.is_some())?;
+    let plan = index
+        .plan(archive, generated, lesson.is_some())?
+        .filter(|plan| {
+            draft.baseline.as_ref().is_none_or(|base| {
+                base.lesson == rev.lesson_id
+                    && base.path == plan.target.path.as_str()
+                    && plan.target.before.as_ref() == Some(&base.stamp)
+            })
+        });
     let intent = if input.contains(INTENT)? {
         let saved: Intent = serde_json::from_slice(&bytes(input, INTENT)?)?;
         ensure!(

@@ -22,7 +22,7 @@ mod tui;
 mod visual;
 
 use anyhow::{Context, Result, ensure};
-use destination::Destination;
+use destination::{Destination, archive::repeat};
 use model::{AiBackend, BudgetConfig, RunState};
 use std::env;
 use std::io::IsTerminal;
@@ -160,6 +160,8 @@ fn run_cli_mode(args: &[String]) -> Result<()> {
     let mut backend = None;
     let mut settings_file = None;
     let mut root = None;
+    let mut repeat_action = None;
+    let mut lesson = None;
     let mut profile_override = None;
     let mut lesson_goal = None;
     let mut options = profile::Options::default();
@@ -175,6 +177,14 @@ fn run_cli_mode(args: &[String]) -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("Missing value for {arg}"))
         };
         match arg.as_str() {
+            "--repeat" => {
+                ensure!(repeat_action.is_none(), "Choose one repeat action");
+                repeat_action = Some(value()?.as_str());
+            }
+            "--lesson" => {
+                ensure!(lesson.is_none(), "Choose one lesson");
+                lesson = Some(value()?.clone().try_into()?);
+            }
             "--control" => supervisor::listen(),
             "--backend" | "-b" => {
                 backend = Some(
@@ -228,10 +238,12 @@ fn run_cli_mode(args: &[String]) -> Result<()> {
     state.settings = settings;
     state.lesson_goal = lesson_goal.unwrap_or_else(|| options.goal.clone());
     anyhow::ensure!(state.lesson_goal.len() <= 1024, "Lesson goal too long");
+    state.extra_urls = extra_urls;
+    state.extra_notes = extra_notes;
     for &role in state.settings.roles.keys() {
         state.settings.route(role, backend)?;
     }
-    if state.kind == model::LinkKind::Image {
+    if state.kind == model::LinkKind::Image && matches!(repeat_action, None | Some("refresh")) {
         state.settings.route(ai::Role::Vision, backend)?;
     }
     anyhow::ensure!(
@@ -239,8 +251,9 @@ fn run_cli_mode(args: &[String]) -> Result<()> {
         "Choose 24576–65536 analysis bytes"
     );
     state.budget.analysis_bytes = window;
-    state.extra_urls = extra_urls;
-    state.extra_notes = extra_notes;
+    if repeat::handle(&mut state, &destination, repeat_action, lesson, false)? {
+        return Ok(());
+    }
 
     println!(
         "XBook · {} · {} · Ego Lite + {}",
@@ -284,6 +297,17 @@ USAGE:
   cargo run -- <URL_OR_IMAGE_PATH>              Launch TUI preloaded with bookmark
   cargo run -- run [OPTIONS] <URL_OR_PATH>      Run all 6 stages non-interactively
   cargo run -- resume <RUN_FOLDER_NAME>         Verify and resume an interrupted run
+
+REPEAT BOOKMARKS:
+  ./proto1/note --repeat <ACTION> [--lesson <LESSON_ID>] [--goal <TEXT>] <URL_OR_PATH>
+  Paste again in the menu and press Enter to choose. No automatic recapture.
+  open       Locate the current note offline, no model
+  improve    Rewrite and review from stored evidence, keeping check dates
+  retry      Retry missing units and revise affected sections only
+  refresh    Recheck the origin and supplementary sources with Ego Lite
+  separate   Write and review another version offline, preserving the original
+  Choose --lesson when several published versions match. Earlier snapshots stay intact.
+  See tests/repeat.test.mjs for the disposable repeat-1 fixture.
 
 LOCAL DELIVERY:
   cargo run -- publish <RUN_FOLDER_NAME> [LESSON_ID]

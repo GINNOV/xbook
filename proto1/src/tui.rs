@@ -236,6 +236,27 @@ pub fn run_interactive_tui(
             }
             "r" | "resume" | "1" | "2" | "3" | "4" | "5" | "6" => {
                 if let Some(st) = &mut state {
+                    if matches!(cmd, "r" | "1") {
+                        if st.artifact_path("note").is_file() {
+                            let mut next = crate::new_run(&st.input, runs_root, default_backend)?;
+                            options.goal.clear();
+                            options.apply(&mut next);
+                            next.settings = settings.clone();
+                            *st = next;
+                        }
+                        match crate::repeat::handle(st, destination, None, None, true) {
+                            Ok(false) => (),
+                            handled => {
+                                if let Err(e) = handled {
+                                    println!("{e:#}");
+                                }
+                                prompt_line("Press Enter to return.")?;
+                                state = None;
+                                options.goal.clear();
+                                continue;
+                            }
+                        }
+                    }
                     let result = match cmd {
                         "resume" => crate::pipeline::resume(st, destination, &mut progress),
                         "r" => run_all_stages(st, destination, &mut progress),
@@ -358,6 +379,12 @@ fn render_frame(
 }
 
 fn view_file_modal(path: &Path) -> Result<()> {
+    display_note(path);
+    let _ = prompt_line("\nPress Enter to return...");
+    Ok(())
+}
+
+pub(crate) fn display_note(path: &Path) {
     print!("{CLEAR}");
     println!("{BOLD}{CYAN}Viewing:{RESET} {}\n", path.display());
     match fs::read_to_string(path) {
@@ -384,11 +411,9 @@ fn view_file_modal(path: &Path) -> Result<()> {
             println!("{YELLOW}File not generated yet: {}{RESET}", path.display());
         }
     }
-    let _ = prompt_line("\nPress Enter to return...");
-    Ok(())
 }
 
-fn prompt_line(prompt: &str) -> Result<String> {
+pub(crate) fn prompt_line(prompt: &str) -> Result<String> {
     print!("{BOLD}{}{RESET}", prompt);
     io::stdout().flush()?;
     let s = crate::supervisor::line().unwrap_or_default();

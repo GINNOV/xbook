@@ -414,3 +414,70 @@ fn describe(
     }
     Ok(())
 }
+
+pub fn retry_missing(state: &mut RunState) -> Result<()> {
+    let path = state.artifact_path("visuals");
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let mut report = fs::read_to_string(&path)?;
+    let mut candidates = Candidates::default();
+    for index in 0..state.jobs.progress().questions.len() {
+        let q = &state.jobs.progress().questions[index];
+        if q.attempts.iter().any(|a| a.asset.is_some()) {
+            continue;
+        }
+        let Some(time) = q
+            .attempts
+            .iter()
+            .rev()
+            .find(|a| a.actual_sec.is_none())
+            .map(|a| a.target_sec)
+        else {
+            continue;
+        };
+        let marker = format!("- `[{}]` extraction failed", format_timestamp(time));
+        if !report.contains(&marker) || capacity(state).0 == 0 {
+            continue;
+        }
+        state.jobs.charge(Research::Candidates(1))?;
+        let file = state.assets_dir.join(format!("retry_{time}s.jpg"));
+        let before = state.jobs.frames().attempted;
+        let result = capture_target(state, time, &file);
+        let seeks = state.jobs.frames().attempted - before;
+        state.jobs.questions()[index].attempts.push(Attempt {
+            target_sec: time,
+            seeks,
+            actual_sec: result.as_ref().ok().copied(),
+            inspected: false,
+            filtered: false,
+            asset: None,
+            reason: result.as_ref().err().map(ToString::to_string),
+        });
+        let actual = match result {
+            Ok(t) => t,
+            Err(_) if state.jobs.cancel == Cancel::Active => continue,
+            Err(e) => return Err(e),
+        };
+        state.jobs.frames().captured += 1;
+        match inspect(state, &mut candidates, index, &file, actual)? {
+            Outcome::Answer(asset) => {
+                let question = &mut state.jobs.questions()[index];
+                question.stop = None;
+                question.latest().asset = Some(asset.clone());
+                report = report
+                    .lines()
+                    .filter(|l| !l.starts_with(&marker))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                writeln!(report, "\nRecovered frame at {actual}s · {asset}")?;
+                fs::write(&path, &report)?;
+            }
+            Outcome::Duplicate(reason) | Outcome::Rejected(reason) => {
+                fs::remove_file(file)?;
+                state.jobs.questions()[index].latest().reason = Some(reason);
+            }
+        }
+    }
+    Ok(())
+}

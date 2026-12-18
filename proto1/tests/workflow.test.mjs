@@ -323,7 +323,10 @@ test("X keeps follow-ups separate, excludes recommendations and preserves earlie
   assert.doesNotMatch(f.read(base + "thread.md"), /Alternative|Follow-up/);
   assert.match(f.read(base + "comments.md"), /Alternative[\s\S]*Follow-up/);
   assert.doesNotMatch(f.read(base + "comments.md"), /Recommendation/);
-  assert.notEqual(f.run(url, { GATED: "1" }).status, 0);
+  assert.notEqual(
+    f.run(url, { GATED: "1" }, ["--repeat", "refresh"]).status,
+    0,
+  );
   assert.ok(f.exists(base + "note.md"));
   assert.ok(!f.exists("runs/x_1-2/x_1_note.md"));
   assert.match(f.read("runs/x_1-2/x_1_debug.md"), /Sign-in/);

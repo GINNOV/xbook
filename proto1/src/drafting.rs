@@ -393,12 +393,76 @@ impl LessonDraft {
         Ok(())
     }
 
+    pub fn retry(
+        &mut self,
+        state: &mut RunState,
+        old: &[Selection],
+        records: &[Selection],
+        gaps: &[String],
+        first: usize,
+    ) -> Result<()> {
+        // Indices can shift as earlier gaps fill. Match exact evidence,
+        // including provenance and bytes, before retaining any section.
+        let mut used = vec![false; records.len()];
+        let mut changed = Vec::new();
+        for (i, section) in self.sections.iter_mut().enumerate() {
+            for id in &mut section.selection_ids {
+                let prior = old
+                    .get(*id)
+                    .ok_or_else(|| anyhow::anyhow!("Invalid prior reference"))?;
+                *id = records
+                    .iter()
+                    .position(|r| r == prior)
+                    .ok_or_else(|| anyhow::anyhow!("Prior selection changed. Use Refresh"))?;
+                used[*id] = true;
+            }
+            if section.section.gaps.iter().any(|g| !gaps.contains(g)) || i == first {
+                section.section.gaps.retain(|g| gaps.contains(g));
+                changed.push(i);
+            }
+        }
+        for gap in gaps {
+            if !self.sections.iter().any(|s| s.section.gaps.contains(gap)) {
+                self.sections[first].section.gaps.push(gap.clone());
+            }
+        }
+        self.sections[first]
+            .selection_ids
+            .extend((0..records.len()).filter(|&i| !used[i]));
+        self.images = records
+            .iter()
+            .filter(|r| r.embed.is_some())
+            .map(|r| r.record.clone())
+            .collect();
+        for i in changed {
+            self.rewrite(
+                state,
+                records,
+                i,
+                "Update this section with the recovered evidence.",
+                false,
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn repair(
         &mut self,
         state: &mut RunState,
         records: &[Selection],
         index: usize,
         correction: &str,
+    ) -> Result<()> {
+        self.rewrite(state, records, index, correction, true)
+    }
+
+    fn rewrite(
+        &mut self,
+        state: &mut RunState,
+        records: &[Selection],
+        index: usize,
+        correction: &str,
+        repair: bool,
     ) -> Result<()> {
         let mut tail = self.sections.split_off(index);
         let old = tail.remove(0);
@@ -412,7 +476,17 @@ impl LessonDraft {
             refs: old.selection_ids,
         };
         let prompt = self.prompt(&topic, records, &old.section.gaps, correction, "")?;
-        let answer = revise(state, records, &topic, &prompt)?;
+        let answer = if repair {
+            revise(state, records, &topic, &prompt)?
+        } else {
+            ensure!(
+                prompt.len() <= ai::writing_limit(state)?,
+                "Retry exceeds writing window"
+            );
+            let raw = ai::text(state, Role::Writing, &prompt, inputs(records, &topic.refs))?;
+            ensure!(raw.len() <= OUTPUT, "Oversized retry");
+            ai::parse_json_from_llm(&raw)?
+        };
         self.revision_id = RevisionId::new()?;
         self.accept(
             topic,

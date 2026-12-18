@@ -48,6 +48,15 @@ fn video_id(state: &RunState) -> Result<String> {
     extract_youtube_id(&state.input).context("Expected a YouTube video link")
 }
 
+pub fn retry_captions(state: &mut RunState) -> Result<Vec<String>> {
+    let id = video_id(state)?;
+    state.jobs.read(
+        &state.run_dir,
+        &format!("https://www.youtube.com/watch?v={id}"),
+        json!({"type":"youtube","id":id,"limit":0,"captionsOnly":true}),
+    )
+}
+
 pub fn ingest_youtube(state: &mut RunState) -> Result<YouTubeIngestSummary> {
     let id = video_id(state)?;
     let url = format!("https://www.youtube.com/watch?v={id}");

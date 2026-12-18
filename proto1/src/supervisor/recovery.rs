@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-type Files = BTreeMap<PathBuf, ContentHash>;
+pub(crate) type Files = BTreeMap<PathBuf, ContentHash>;
 const HEAD: &str = ".resume.json";
 
 pub(super) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
@@ -84,7 +84,7 @@ pub fn checkpoint(state: &mut RunState) -> Result<()> {
     )
 }
 
-fn read_checkpoint(root: &Path) -> Result<(RunId, RunState, Files)> {
+pub(crate) fn read_checkpoint(root: &Path) -> Result<(RunId, RunState, Files)> {
     ensure!(root.symlink_metadata()?.is_dir(), "Invalid run directory");
     let (_, run, mut state, expected): (V1, RunId, RunState, Files) = load(&root.join(HEAD))?;
     relocate(&mut state, root);
@@ -208,4 +208,99 @@ impl Supervisor {
             .settle_frame(reserved, spent);
         self.persist()
     }
+}
+
+pub(crate) fn verified(root: &Path) -> Result<(RunId, RunState, Files)> {
+    let (run, state, expected) = read_checkpoint(root)?;
+    ensure!(
+        files(&state)? == expected,
+        "Evidence changed. Original preserved"
+    );
+    ensure!(
+        matches!(
+            state.stage_status(crate::model::StageId::Synthesize),
+            crate::model::StageStatus::Done(_)
+        ),
+        "Incomplete lesson"
+    );
+    Ok((run, state, expected))
+}
+
+pub(crate) fn reuse(
+    next: &mut RunState,
+    dest: &crate::Destination,
+    root: &Path,
+    run: RunId,
+    revision: crate::model::v1::RevisionId,
+    captured: chrono::DateTime<chrono::Utc>,
+    retry: bool,
+) -> Result<()> {
+    use crate::model::{StageId, StageStatus};
+    let (id, mut state, files) = verified(root)?;
+    let draft: crate::drafting::LessonDraft = serde_json::from_slice(&fs::read(
+        state.artifact_path("draft").with_extension("json"),
+    )?)?;
+    ensure!(
+        id == run && draft.revision_id == revision && !draft.sections.is_empty(),
+        "Mismatched evidence checkpoint"
+    );
+    let progress: super::Progress = load(&root.join(".jobs.json"))?;
+    ensure!(progress.run == run, "Checkpoint run changed");
+    let mut captures = state.reuse.take().map(|r| r.captures).unwrap_or_default();
+    captures.push(run);
+    let images = draft
+        .images
+        .iter()
+        .map(|record| {
+            let f = record.fields();
+            (f.path.as_str().to_owned(), f.capture.run_id)
+        })
+        .collect();
+    state.reuse = Some(crate::repeat::Reuse {
+        captures,
+        retry,
+        images,
+    });
+    state.captured_at = Some(captured);
+    if retry {
+        state.budget.max_links = state.budget.max_links.min(next.budget.max_links);
+        state.budget.max_frames = state.budget.max_frames.min(next.budget.max_frames);
+    }
+    state.backend = next.backend;
+    state.settings = next.settings.clone();
+    state.lesson_goal = next.lesson_goal.clone();
+    state.replace = next.replace.take();
+    state.debug_entries.clear();
+    ensure!(
+        state.artifact_path("outline").is_file(),
+        "Missing saved evidence outline"
+    );
+    for id in StageId::ALL {
+        state.set_stage(
+            id,
+            if id == StageId::Synthesize {
+                StageStatus::Pending
+            } else {
+                StageStatus::Skipped("Reused verified evidence".into())
+            },
+        );
+    }
+    let note = state.artifact_path("note");
+    relocate(&mut state, &next.run_dir);
+    crate::pipeline::initialize(&mut state, dest)?;
+    *state.jobs.questions() = progress.questions;
+    for (path, hash) in files {
+        if root.join(&path) == note {
+            continue;
+        }
+        let data = fs::read(root.join(&path))?;
+        ensure!(
+            ContentHash::of(&data) == hash,
+            "Evidence changed during copy"
+        );
+        fs::write(state.run_dir.join(path), data)?;
+    }
+    checkpoint(&mut state)?;
+    *next = state;
+    Ok(())
 }

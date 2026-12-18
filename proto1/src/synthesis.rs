@@ -53,8 +53,12 @@ fn place_gaps(draft: &mut LessonDraft, outline: &Outline, records: &[Selection])
     }
 }
 
-fn review(state: &mut RunState, draft: &mut LessonDraft, records: &[Selection]) -> Result<Review> {
-    let mut checks = vec![];
+fn review(
+    state: &mut RunState,
+    draft: &mut LessonDraft,
+    records: &[Selection],
+    mut checks: Vec<lesson::Checked>,
+) -> Result<Review> {
     loop {
         let mut repair = None;
         for i in checks.len()..draft.sections.len() {
@@ -159,11 +163,46 @@ fn assemble(
 }
 
 pub fn run(state: &mut RunState) -> Result<StageStatus> {
-    let outline = Outline::read(state)?;
-    let records = outline.selections(state)?;
-    let mut draft = drafting::draft(state, &outline, &records)?;
-    place_gaps(&mut draft, &outline, &records);
-    let report = review(state, &mut draft, &records)?;
+    let mut outline = Outline::read(state)?;
+    let mut records = outline.selections(state)?;
+    let mut checks = vec![];
+    let mut draft = if state.reuse.as_ref().is_some_and(|r| r.retry) {
+        let before = outline.writing_gaps(state)?;
+        outline.retry(state)?;
+        let after = outline.writing_gaps(state)?;
+        let updated = outline.selections(state)?;
+        if records == updated && before == after {
+            return Ok(StageStatus::Skipped("No recovered gaps".into()));
+        }
+        let mut previous: LessonDraft = serde_json::from_slice(&fs::read(
+            state.artifact_path("draft").with_extension("json"),
+        )?)?;
+        let report: Review = serde_json::from_slice(&fs::read(
+            state.artifact_path("claims").with_extension("json"),
+        )?)?;
+        ensure!(
+            report.revision_id == previous.revision_id,
+            "Stale prior draft"
+        );
+        let first = previous
+            .sections
+            .iter()
+            .position(|s| s.section.gaps.iter().any(|g| !after.contains(g)))
+            .unwrap_or(0);
+        // Every successor uses prior teaching context. Recheck that suffix,
+        // reusing only the verified and unchanged prefix.
+        for (i, section) in previous.sections[..first].iter().enumerate() {
+            checks.push(lesson::prior(section, &report, i)?);
+        }
+        previous.retry(state, &records, &updated, &after, first)?;
+        records = updated;
+        previous
+    } else {
+        let mut draft = drafting::draft(state, &outline, &records)?;
+        place_gaps(&mut draft, &outline, &records);
+        draft
+    };
+    let report = review(state, &mut draft, &records, checks)?;
     ensure!(
         records == outline.selections(state)?,
         "Original evidence changed during review"
